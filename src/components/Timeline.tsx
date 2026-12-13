@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Clip, Doc, MediaItem, TrackId } from '../types';
 import { TRACKS, trackKind } from '../types';
-import { MIN_CLIP, clipEnd, clipLen, makeRange, moveClip, snap, snapMove, snapPoints, trimEnd, trimStart, updateClip } from '../lib/timeline';
+import { MIN_CLIP, clipEnd, clipLen, makeRange, moveClip, snap, snapMove, snapPoints, trimEnd, trimStart, tracksBetween, updateClip, type Cut } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToFrac, dbToGain, fmtDb, fmtPrecise, fmtShort, fracToDb } from '../lib/time';
 import { dragState } from './dragState';
-import { IMagnet, ISelect, ISplit, ITrash } from './Icons';
+import { IMagnet, IRange, ISelect, ISplit, ITrash } from './Icons';
 import { Waveform } from './Waveform';
 
 const HEAD = 112;
@@ -34,7 +34,13 @@ interface Props {
   onClearRange: () => void;
   onLength: (delta: number) => void;
   onZoom: (dir: 1 | -1) => void;
+  tool: 'select' | 'range';
+  onTool: (t: 'select' | 'range') => void;
+  cut: Cut | null;
+  onCut: (c: Cut | null) => void;
 }
+
+const TRACK_ORDER = TRACKS.map((t) => t.id);
 
 type DragMode = 'move' | 'l' | 'r' | 'vol';
 interface ClipDrag {
@@ -138,9 +144,49 @@ export function Timeline(p: Props) {
   const xToT = (clientX: number, el: Element) => (clientX - el.getBoundingClientRect().left) / pps;
   const points = (exclude: string | null) => snapPoints(doc.clips, exclude, playhead, range);
 
+  // ---- range tool: pick a part of one or more tracks ----
+  function onCutDown(e: React.PointerEvent, track: TrackId) {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const inner = innerRef.current;
+    if (!inner) return;
+    const lanes = [...inner.querySelectorAll<HTMLElement>('[data-lane]')].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { track: el.dataset.lane as TrackId, top: r.top, bottom: r.bottom, left: r.left };
+    });
+    const left = lanes[0]?.left ?? 0;
+    const pts = snapPoints(doc.clips, null, playhead, range);
+    const tAt = (x: number) => {
+      let t = Math.max(0, Math.min(length, (x - left) / pps));
+      if (snapOn) t = snap(t, pts, thr);
+      return t;
+    };
+    const t0 = tAt(e.clientX);
+    const x0 = e.clientX;
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+      moved = true;
+      const t = tAt(ev.clientX);
+      const ln = lanes.find((l) => ev.clientY >= l.top && ev.clientY < l.bottom) ?? (ev.clientY < lanes[0].top ? lanes[0] : lanes[lanes.length - 1]);
+      p.onCut({ a: Math.min(t0, t), b: Math.max(t0, t), tracks: tracksBetween(track, ln.track, TRACK_ORDER) });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (!moved) p.onCut(null);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  }
+
   // ---- clips ----
   function onClipDown(e: React.PointerEvent, c: Clip) {
     if (e.button !== 0) return;
+    if (p.tool === 'range') return onCutDown(e, c.track);
     e.stopPropagation();
     p.onSelect(c.id);
     const h = (e.target as HTMLElement).dataset.handle as 'l' | 'r' | 'vol' | undefined;
@@ -269,17 +315,32 @@ export function Timeline(p: Props) {
   return (
     <section aria-label="Timeline" className="tl">
       <div className="tl-bar">
-        <button className="btn icon s34 on" aria-pressed="true" aria-label="Select tool" title="Select and move clips">
-          <ISelect />
-        </button>
+        <div role="group" aria-label="Tools" className="grp" style={{ gap: 4 }}>
+          <button className={'btn icon s34' + (p.tool === 'select' ? ' on' : '')} aria-pressed={p.tool === 'select'} aria-label="Select tool" title="Select and move clips (A)" onClick={() => p.onTool('select')}>
+            <ISelect />
+          </button>
+          <button className={'btn icon s34' + (p.tool === 'range' ? ' on' : '')} aria-pressed={p.tool === 'range'} aria-label="Range tool" title="Drag across tracks to pick a part to remove (R)" onClick={() => p.onTool('range')}>
+            <IRange />
+          </button>
+        </div>
         <button className="btn" onClick={p.onSplit} disabled={!canSplit} title={selClip ? 'Split the selected clip at the playhead (S)' : 'Select a clip first'}>
           <ISplit size={14} />
           Split
         </button>
-        <button className="btn danger" onClick={p.onRemove} disabled={!selClip} title="Remove the selected clip from the timeline (Delete)">
+        <button
+          className="btn danger"
+          onClick={p.onRemove}
+          disabled={!selClip && !p.cut}
+          title={p.cut ? 'Remove the picked part, leaving a gap (Delete)' : 'Remove the selected clip from the timeline (Delete)'}
+        >
           <ITrash size={14} />
-          Remove
+          {p.cut ? 'Remove range' : 'Remove'}
         </button>
+        {p.cut && (
+          <span className="tc" style={{ fontSize: 12, color: 'var(--accent-soft)' }} data-testid="cut-label">
+            {fmtPrecise(p.cut.a)} – {fmtPrecise(p.cut.b)} · {p.cut.tracks.join(', ')}
+          </span>
+        )}
         <div className="vsep" aria-hidden />
         <button className={'btn' + (snapOn ? ' on' : '')} aria-pressed={snapOn} onClick={p.onToggleSnap} title="Snap clips to edges and the playhead">
           <IMagnet size={14} />
@@ -395,11 +456,12 @@ export function Timeline(p: Props) {
                   <span style={{ fontSize: 12, color: 'var(--text2)' }}>{tr.name}</span>
                 </div>
                 <div
-                  className={'lane' + (dropTrack === tr.id ? ' drop' : '')}
+                  className={'lane' + (dropTrack === tr.id ? ' drop' : '') + (p.tool === 'range' ? ' rangetool' : '')}
                   data-lane={tr.id}
                   data-testid={`lane-${tr.id}`}
                   style={{ width: laneW, height: h, background: video ? '#14171B' : '#121519' }}
                   onPointerDown={(e) => {
+                    if (p.tool === 'range') return onCutDown(e, tr.id);
                     if (e.target === e.currentTarget) p.onSelect(null);
                   }}
                   onDragOver={(e) => {
@@ -436,6 +498,9 @@ export function Timeline(p: Props) {
                         onSelect={() => p.onSelect(c.id)}
                       />
                     ))}
+                  {p.cut && p.cut.tracks.includes(tr.id) && (
+                    <div className="cutov" data-testid={`cut-${tr.id}`} style={{ left: p.cut.a * pps, width: Math.max(2, (p.cut.b - p.cut.a) * pps) }} aria-hidden />
+                  )}
                 </div>
               </div>
             );
@@ -449,7 +514,7 @@ export function Timeline(p: Props) {
         </div>
       </div>
       <p className="shortcuts">
-        <kbd>Space</kbd> play · <kbd>S</kbd> split · <kbd>Del</kbd> remove · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy and paste a clip at the playhead ·{' '}
+        <kbd>Space</kbd> play · <kbd>S</kbd> split · <kbd>Del</kbd> remove · <kbd>R</kbd> range tool (drag to pick a part, then <kbd>Del</kbd>) · <kbd>A</kbd> select tool · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy and paste a clip at the playhead ·{' '}
         <kbd>I</kbd>/<kbd>O</kbd> set range · <kbd>Shift</kbd>+scroll move sideways · <kbd>Ctrl</kbd>+scroll zoom · drag clip edges to trim or extend
       </p>
     </section>

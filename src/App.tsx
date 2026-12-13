@@ -9,6 +9,8 @@ import {
   makeRange,
   pasteClip,
   removeClip,
+  removeRange,
+  type Cut,
   setLength,
   splitClip,
   timelineLength,
@@ -252,11 +254,21 @@ export default function App() {
       setSelected(r.rightId);
     }
   }, [doc, selected, playhead, commit]);
+  const [tool, setTool] = useState<'select' | 'range'>('select');
+  const [cut, setCut] = useState<Cut | null>(null);
   const remove = useCallback(() => {
+    if (cut) {
+      const next = removeRange(doc, cut.tracks, cut.a, cut.b);
+      if (next !== doc) commit(next);
+      else toast('Nothing to remove in that part.');
+      setCut(null);
+      setSelected(null);
+      return;
+    }
     if (!selected) return;
     commit(removeClip(doc, selected));
     setSelected(null);
-  }, [doc, selected, commit]);
+  }, [doc, selected, cut, commit, toast]);
   const copy = useCallback(() => {
     if (selClip) {
       clipboard.current = selClip;
@@ -307,7 +319,7 @@ export default function App() {
       } else if (!mod && k === 's') {
         split();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selected) {
+        if (selected || cut) {
           e.preventDefault();
           remove();
         }
@@ -315,7 +327,14 @@ export default function App() {
       else if (!mod && k === 'o') setOut();
       else if (e.key === 'Home') seek(0);
       else if (e.key === 'End') seek(length);
-      else if (e.key === 'Escape') setSelected(null);
+      else if (!mod && k === 'r') setTool('range');
+      else if (!mod && k === 'a') {
+        setTool('select');
+        setCut(null);
+      } else if (e.key === 'Escape') {
+        setSelected(null);
+        setCut(null);
+      }
     };
     const onPaste = (e: ClipboardEvent) => {
       if (dialog) return;
@@ -337,7 +356,7 @@ export default function App() {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('paste', onPaste);
     };
-  }, [dialog, copy, paste, split, remove, selected, setIn, setOut, seek, length, togglePlay, importFiles, toast]);
+  }, [dialog, copy, paste, split, remove, selected, cut, setIn, setOut, seek, length, togglePlay, importFiles, toast]);
 
   // drop files anywhere on the page
   useEffect(() => {
@@ -525,6 +544,16 @@ export default function App() {
             toast(doc.clips.length ? 'The timeline cannot be shorter than its clips.' : 'The timeline is at its shortest (10 seconds).');
           }
           if (next !== doc) commit(next);
+        }}
+        tool={tool}
+        onTool={(t) => {
+          setTool(t);
+          if (t === 'select') setCut(null);
+        }}
+        cut={cut}
+        onCut={(c) => {
+          setCut(c);
+          if (c) setSelected(null);
         }}
         onZoom={(dir) => setZoomI((i) => Math.max(0, Math.min(ZOOMS.length - 1, i + dir)))}
       />
