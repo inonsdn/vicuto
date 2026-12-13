@@ -4,6 +4,7 @@ import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
 import { DecodedSource } from './decodedSource';
 import { drawClip } from './compose';
+import { drawText, fontReady, loadFont, textOf } from './text';
 
 interface SeekInfo {
   at: number; // performance.now() of the last seek while playing
@@ -22,6 +23,7 @@ export class PreviewEngine {
   private videos = new Map<string, HTMLVideoElement>();
   /** WebCodecs decoders for files the <video> player can't play, by media id. */
   private decoded = new Map<string, DecodedSource | null>();
+  private fontWait = new Set<string>();
   private seekInfo = new WeakMap<HTMLVideoElement, SeekInfo>();
   private lastUi = 0;
   private clips: Clip[] = [];
@@ -292,6 +294,24 @@ export class PreviewEngine {
     for (const { c, el, dec } of layers) {
       if (dec?.frame) drawClip(g, dec.frame.canvas as CanvasImageSource, dec.frame.canvas.width, dec.frame.canvas.height, W, H, c.tf);
       else if (el && el.readyState >= 2) drawClip(g, el, el.videoWidth, el.videoHeight, W, H, c.tf);
+    }
+    // text on top: Text 1, then Text 2
+    const texts = clipsAt(
+      this.clips.filter((c) => c.track[0] === 'T'),
+      t,
+    ).sort((a, b) => (a.track === 'T1' ? -1 : 1) - (b.track === 'T1' ? -1 : 1));
+    for (const c of texts) {
+      const st = textOf(c.text);
+      if (!fontReady(st)) {
+        const key = `${st.font}|${st.bold}|${st.italic}|${st.content}`;
+        if (!this.fontWait.has(key)) {
+          this.fontWait.add(key);
+          loadFont(st).then(() => {
+            if (!this.playing) this.draw(this.time);
+          });
+        }
+      }
+      drawText(g, st, t - c.start, clipEnd(c) - c.start, W, H);
     }
   }
 

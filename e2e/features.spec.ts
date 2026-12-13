@@ -23,6 +23,14 @@ function filePx(file: string, t: number, x: number, y: number) {
     '-vf', `crop=4:4:${x - 2}:${y - 2},scale=1:1:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
   return [buf[0], buf[1], buf[2]];
 }
+/** Pixels of a 1-pixel-high row of an exported frame. */
+function fileRow(file: string, t: number, x: number, y: number, w: number) {
+  const buf = execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-ss', String(t), '-i', file, '-frames:v', '1',
+    '-vf', `crop=${w}:2:${x}:${y}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
+  const out: number[][] = [];
+  for (let i = 0; i + 2 < w * 3; i += 3) out.push([buf[i], buf[i + 1], buf[i + 2]]);
+  return out;
+}
 const red = ([r, g, b]: number[]) => r > 180 && g < 70 && b < 70;
 const black = ([r, g, b]: number[]) => r < 30 && g < 30 && b < 30;
 const halfRed = ([r, g, b]: number[]) => r > 90 && r < 170 && g < 50 && b < 50;
@@ -198,5 +206,104 @@ test('clip transform: scale, position, crop, opacity in the Clip panel and drag 
   await page.getByRole('group', { name: 'Transform' }).getByRole('button', { name: 'Reset' }).click();
   await expect(page.getByLabel('Scale', { exact: true })).toHaveValue('100');
   await expect.poll(() => previewPx(page, 100, 360).then(red)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('text: add, type, style, place, animate; preview and export show it', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  // black background video so text is easy to find
+  await page.getByTestId('import-file').setInputFiles([gen('red.mp4')]);
+  await page.getByRole('button', { name: 'Add red.mp4 to timeline' }).click(); // 0..4
+  await page.getByRole('button', { name: 'Add text' }).click(); // at 0, 5 s
+  await expect(page.locator('#tx-content')).toBeFocused();
+  await page.keyboard.type('Hello สวัสดี');
+  await page.locator('#tx-content').blur();
+  const tclip = page.getByTestId('lane-T1').getByTestId('clip');
+  await expect(tclip).toHaveCount(1);
+  await expect(tclip).toHaveAccessibleName(/^Text "Hello สวัสดี", 0:00\.0 to 0:05\.0$/);
+
+  // green background box, fully opaque, no animation: centre pixel turns green
+  await page.getByLabel('Background box').check();
+  await page.getByLabel('Background color').fill('#00ff00');
+  const bo = page.getByLabel('Background opacity');
+  await bo.fill('100');
+  await bo.press('Enter');
+  await page.getByLabel('Animate in').selectOption('none');
+  await page.getByLabel('Animate out').selectOption('none');
+  await page.getByTestId('ruler').click({ position: { x: 14, y: 10 } }); // 1 s
+  const green = ([r, g, b]: number[]) => g > 180 && r < 80 && b < 80;
+  await expect.poll(() => previewPx(page, 640, 360).then(green)).toBe(true);
+
+  // style controls
+  await page.getByLabel('Font', { exact: true }).selectOption('Bebas Neue');
+  await page.getByRole('button', { name: 'Italic' }).click();
+  await expect(page.getByRole('button', { name: 'Italic' })).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => page.evaluate(() => document.fonts.check('italic 700 40px "Bebas Neue"', 'Hello'))).toBe(true);
+  await page.getByLabel('Color', { exact: true }).fill('#ff0000');
+  await page.getByLabel('Size').fill('150');
+  await page.getByLabel('Size').press('Enter');
+
+  // quick place: top left → box moves away from the centre
+  await page.getByRole('button', { name: 'Place top left' }).click();
+  await expect(page.getByLabel('Position X')).toHaveValue('-30');
+  await expect.poll(() => previewPx(page, 640, 360).then(red)).toBe(true); // video shows through
+  const anyGreenNear = async (x: number, y: number) => {
+    for (let d = -40; d <= 40; d += 8) if (green(await previewPx(page, x + d, y))) return true;
+    return false;
+  };
+  await expect.poll(() => anyGreenNear(640 - 0.3 * 1280, 360 - 0.36 * 720)).toBe(true);
+
+  // drag the text in the preview back to the centre
+  const ov = (await page.getByTestId('preview-overlay').boundingBox())!;
+  const sx = ov.width / 1280;
+  await page.mouse.move(ov.x + (640 - 384) * sx, ov.y + (360 - 259.2) * sx);
+  await page.mouse.down();
+  await page.mouse.move(ov.x + 500 * sx, ov.y + 300 * sx, { steps: 5 });
+  await page.mouse.move(ov.x + 640 * sx, ov.y + 360 * sx, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.getByLabel('Position X')).toHaveValue('0');
+  await expect(page.getByLabel('Position Y')).toHaveValue('0');
+  await expect.poll(() => anyGreenNear(640, 360)).toBe(true);
+
+  // fade in: nothing at the very start of the clip, full at 1 s
+  await page.getByLabel('Animate in').selectOption('fade');
+  await page.getByTestId('ruler').click({ position: { x: 0, y: 10 } });
+  await expect.poll(() => previewPx(page, 640, 300).then(red)).toBe(true);
+
+  // ticker: text crosses the frame from right to left over the clip
+  await page.getByLabel('Animate in').selectOption('none');
+  await page.getByLabel('Movement').selectOption('ticker');
+
+  // second text with T goes on Text 2 (Text 1 is busy there)
+  await page.getByTestId('ruler').click({ position: { x: 14, y: 10 } });
+  await page.getByTestId('preview-canvas').click({ position: { x: 5, y: 5 }, force: true }).catch(() => {});
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('t');
+  await expect(page.getByTestId('lane-T2').getByTestId('clip')).toHaveCount(1);
+  await page.keyboard.type('Second');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('lane-T2').getByTestId('clip')).toHaveCount(0);
+
+  // export 0..4 s at 720p, 30 fps
+  await page.keyboard.press('Home');
+  await page.keyboard.press('i');
+  await page.getByTestId('ruler').click({ position: { x: 56, y: 10 } });
+  await page.keyboard.press('o');
+  await page.getByRole('button', { name: 'Export MP4' }).click();
+  await page.getByRole('button', { name: /^720p/ }).click();
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  const dl = page.getByTestId('download');
+  await expect(dl).toBeVisible({ timeout: 100_000 });
+  const [download] = await Promise.all([page.waitForEvent('download'), dl.click()]);
+  const file = (await download.path())!;
+  // ticker over a 5 s clip: centred at 2.5 s, still right of centre at 1 s
+  const greens = (t: number) => fileRow(file, t, 540, 360, 200).filter(green).length;
+  expect(greens(2.5)).toBeGreaterThan(20);
+  expect(greens(0.5)).toBe(0); // still off to the right
+  expect(red(filePx(file, 0.5, 640, 360))).toBe(true);
   expect(errors).toEqual([]);
 });

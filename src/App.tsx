@@ -10,6 +10,8 @@ import {
   pasteClip,
   removeClip,
   removeRange,
+  addText,
+  updateText,
   type Cut,
   setLength,
   splitClip,
@@ -70,6 +72,7 @@ export default function App() {
   const clipboard = useRef<Clip | null>(null);
   const volBase = useRef<Doc | null>(null);
   const tfBase = useRef<Doc | null>(null);
+  const textBase = useRef<Doc | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engine = useRef<PreviewEngine | null>(null);
   const mediaVersion = useSyncExternalStore(mediaStore.subscribe, mediaStore.version);
@@ -280,7 +283,7 @@ export default function App() {
   }, [selClip, toast]);
   const paste = useCallback(() => {
     const c = clipboard.current;
-    if (!c || !mediaMap.has(c.mediaId)) return;
+    if (!c || (!c.text && !mediaMap.has(c.mediaId))) return;
     const track = selClip && selClip.track[0] === c.track[0] ? selClip.track : c.track;
     const r = pasteClip(doc, c, playhead, track);
     const grew = timelineLength(r.doc) > length;
@@ -288,6 +291,20 @@ export default function App() {
     setSelected(r.id);
     if (grew) toast('Timeline extended to fit the pasted clip.');
   }, [doc, playhead, selClip, mediaMap, length, commit, toast]);
+
+  const addTextAt = useCallback(() => {
+    const r = addText(doc, playhead);
+    commit(r.doc);
+    setSelected(r.id);
+    setTool('select');
+    setCut(null);
+    // let the person type right away
+    setTimeout(() => {
+      const ta = document.getElementById('tx-content') as HTMLTextAreaElement | null;
+      ta?.focus();
+      ta?.select();
+    }, 0);
+  }, [doc, playhead, commit]);
 
   const setIn = useCallback(() => {
     const b = doc.range?.b ?? length;
@@ -331,6 +348,10 @@ export default function App() {
       else if (e.key === 'Home') seek(0);
       else if (e.key === 'End') seek(length);
       else if (!mod && k === 'r') setTool('range');
+      else if (!mod && k === 't') {
+        e.preventDefault();
+        addTextAt();
+      }
       else if (!mod && k === 'a') {
         setTool('select');
         setCut(null);
@@ -359,7 +380,7 @@ export default function App() {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('paste', onPaste);
     };
-  }, [dialog, copy, paste, split, remove, selected, cut, setIn, setOut, seek, length, togglePlay, importFiles, toast]);
+  }, [dialog, copy, paste, split, remove, selected, cut, addTextAt, setIn, setOut, seek, length, togglePlay, importFiles, toast]);
 
   // drop files anywhere on the page
   useEffect(() => {
@@ -471,7 +492,7 @@ export default function App() {
             {top && !mediaMap.get(top.mediaId)?.available && (
               <span className="nothing">{mediaMap.get(top.mediaId)?.name ?? 'This file'} is missing. Import it again to see it.</span>
             )}
-            {!top && <span className="nothing">{doc.clips.length ? 'No video at the playhead' : 'Add clips to the timeline to see them here'}</span>}
+            {!top && !clipsAt(doc.clips, playhead).some((c) => c.text) && <span className="nothing">{doc.clips.length ? 'No video at the playhead' : 'Add clips to the timeline to see them here'}</span>}
             <span className="badge tc" style={{ left: 10 }}>
               {fmtTC(playhead)}
             </span>
@@ -519,6 +540,17 @@ export default function App() {
             } else live(next);
           }}
           onMute={() => selClip && commit(updateClip(doc, selClip.id, { muted: !selClip.muted }))}
+          onText={(patch, done) => {
+            if (!selClip) return;
+            const base = textBase.current ?? doc;
+            textBase.current = base;
+            const next = updateText(base, selClip.id, patch);
+            if (done) {
+              textBase.current = null;
+              if (next !== base) commit(next, base);
+              else live(base);
+            } else live(next);
+          }}
           onTransform={(patch, done) => {
             if (!selClip) return;
             const base = tfBase.current ?? doc;
@@ -563,6 +595,7 @@ export default function App() {
           }
           if (next !== doc) commit(next);
         }}
+        onAddText={addTextAt}
         tool={tool}
         onTool={(t) => {
           setTool(t);

@@ -9,7 +9,9 @@ import { IMagnet, IRange, ISelect, ISplit, ITrash } from './Icons';
 import { Waveform } from './Waveform';
 
 const HEAD = 112;
-const TRACK_H: Record<'video' | 'audio', number> = { video: 100, audio: 64 };
+const TRACK_H: Record<'video' | 'audio' | 'text', number> = { video: 100, audio: 64, text: 44 };
+const TAG_BG = { video: 'var(--video)', audio: 'var(--audio)', text: 'var(--text-clip)' };
+const TAG_INK = { video: '#fff', audio: 'var(--audio-ink)', text: '#fff' };
 const TICK_STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200];
 
 interface Props {
@@ -34,6 +36,7 @@ interface Props {
   onClearRange: () => void;
   onLength: (delta: number) => void;
   onZoom: (dir: 1 | -1) => void;
+  onAddText: () => void;
   tool: 'select' | 'range';
   onTool: (t: 'select' | 'range') => void;
   cut: Cut | null;
@@ -242,7 +245,7 @@ export function Timeline(p: Props) {
     } else {
       let en = clipEnd(c) + dx / pps;
       if (snapOn) en = snap(en, points(c.id), thr);
-      next = trimEnd(d.base, c.id, en, media.get(c.mediaId)?.duration ?? c.out);
+      next = trimEnd(d.base, c.id, en, c.text ? Infinity : (media.get(c.mediaId)?.duration ?? c.out));
     }
     if (!d.moved) setDraggingId(c.id);
     d.moved = true;
@@ -342,6 +345,12 @@ export function Timeline(p: Props) {
           </span>
         )}
         <div className="vsep" aria-hidden />
+        <button className="btn" onClick={p.onAddText} title="Add a text clip at the playhead (T)">
+          <span className="tglyph" aria-hidden style={{ background: 'var(--text-clip)', color: '#fff' }}>
+            T
+          </span>
+          Add text
+        </button>
         <button className={'btn' + (snapOn ? ' on' : '')} aria-pressed={snapOn} onClick={p.onToggleSnap} title="Snap clips to edges and the playhead">
           <IMagnet size={14} />
           Snap
@@ -450,7 +459,7 @@ export function Timeline(p: Props) {
             return (
               <div className="tl-row" key={tr.id}>
                 <div className="tl-head track" style={{ height: h }}>
-                  <span className="tag tc" style={{ background: video ? 'var(--video)' : 'var(--audio)', color: video ? '#fff' : 'var(--audio-ink)' }}>
+                  <span className="tag tc" style={{ background: TAG_BG[tr.kind], color: TAG_INK[tr.kind] }}>
                     {tr.id}
                   </span>
                   <span style={{ fontSize: 12, color: 'var(--text2)' }}>{tr.name}</span>
@@ -459,7 +468,7 @@ export function Timeline(p: Props) {
                   className={'lane' + (dropTrack === tr.id ? ' drop' : '') + (p.tool === 'range' ? ' rangetool' : '')}
                   data-lane={tr.id}
                   data-testid={`lane-${tr.id}`}
-                  style={{ width: laneW, height: h, background: video ? '#14171B' : '#121519' }}
+                  style={{ width: laneW, height: h, background: video ? '#14171B' : tr.kind === 'text' ? '#16141B' : '#121519' }}
                   onPointerDown={(e) => {
                     if (p.tool === 'range') return onCutDown(e, tr.id);
                     if (e.target === e.currentTarget) p.onSelect(null);
@@ -514,7 +523,7 @@ export function Timeline(p: Props) {
         </div>
       </div>
       <p className="shortcuts">
-        <kbd>Space</kbd> play · <kbd>S</kbd> split · <kbd>Del</kbd> remove · <kbd>R</kbd> range tool (drag to pick a part, then <kbd>Del</kbd>) · <kbd>A</kbd> select tool · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy and paste a clip at the playhead ·{' '}
+        <kbd>Space</kbd> play · <kbd>S</kbd> split · <kbd>Del</kbd> remove · <kbd>R</kbd> range tool (drag to pick a part, then <kbd>Del</kbd>) · <kbd>A</kbd> select tool · <kbd>T</kbd> add text · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy and paste a clip at the playhead ·{' '}
         <kbd>I</kbd>/<kbd>O</kbd> set range · <kbd>Shift</kbd>+scroll move sideways · <kbd>Ctrl</kbd>+scroll zoom · drag clip edges to trim or extend
       </p>
     </section>
@@ -531,7 +540,48 @@ interface ClipProps {
   onSelect: () => void;
 }
 
-function ClipView({ clip: c, media: m, pps, selected, dragging, onDown, onSelect }: ClipProps) {
+function ClipView(props: ClipProps) {
+  if (props.clip.text) return <TextClipView {...props} />;
+  return <MediaClipView {...props} />;
+}
+
+function TextClipView({ clip: c, pps, selected, dragging, onDown, onSelect }: ClipProps) {
+  const width = Math.max(clipLen(c) * pps - 2, 8);
+  const label = (c.text?.content || 'Empty text').split('\n')[0];
+  return (
+    <button
+      className={'clip t' + (selected ? ' sel' : '') + (dragging ? ' dragging' : '')}
+      style={{
+        left: c.start * pps + 1,
+        width,
+        height: 33,
+        background: 'var(--text-clip)',
+        color: '#fff',
+        boxShadow: selected ? '0 0 0 2px #fff' : 'inset 0 0 0 1px rgba(0,0,0,0.3)',
+        zIndex: selected ? 2 : 1,
+      }}
+      aria-label={`Text "${label}", ${fmtPrecise(c.start)} to ${fmtPrecise(clipEnd(c))}`}
+      aria-pressed={selected}
+      onPointerDown={(e) => onDown(e, c)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') onSelect();
+      }}
+      data-testid="clip"
+      data-clip-id={c.id}
+    >
+      <span className="name">
+        <span className="tglyph" aria-hidden>
+          T
+        </span>{' '}
+        {label}
+      </span>
+      <span className="handle l" data-handle="l" aria-hidden />
+      <span className="handle r" data-handle="r" aria-hidden />
+    </button>
+  );
+}
+
+function MediaClipView({ clip: c, media: m, pps, selected, dragging, onDown, onSelect }: ClipProps) {
   const video = c.track[0] === 'V';
   const width = Math.max(clipLen(c) * pps - 2, 8);
   const h = video ? 87 : 51;

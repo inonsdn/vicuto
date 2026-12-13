@@ -1,4 +1,5 @@
 import { drawClip } from './compose';
+import { drawText, loadFont, textOf } from './text';
 import {
   ALL_FORMATS,
   AudioBufferSource,
@@ -100,6 +101,10 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
     return c.start <= t + 1e-9 && t < clipEnd(c) - 1e-9;
   };
   const vclips = o.clips.filter((c) => c.track[0] === 'V' && clipEnd(c) > o.from && c.start < o.to);
+  const tclips = o.clips
+    .filter((c) => c.track[0] === 'T' && clipEnd(c) > o.from && c.start < o.to)
+    .sort((a, b) => (a.track === 'T1' ? 0 : 1) - (b.track === 'T1' ? 0 : 1));
+  await Promise.all(tclips.map((c) => loadFont(textOf(c.text))));
   vclips.sort((a, b) => (a.track === 'V1' ? 0 : 1) - (b.track === 'V1' ? 0 : 1));
   // A frame reader (decoder) is opened when its clip's first frame comes up and closed after its last one,
   // so a clip used many times never holds many decoders at once.
@@ -180,6 +185,7 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
         if (value) drawClip(g, value.canvas as CanvasImageSource, value.canvas.width, value.canvas.height, W, H, c.tf);
         if (i === frameRange.get(c.id)![1]) await closeReader(c.id);
       }
+      for (const c of tclips) if (t >= c.start - 1e-9 && t < clipEnd(c) - 1e-9) drawText(g, c.text, t - c.start, clipEnd(c) - c.start, W, H);
       await vSource.add(i / o.fps, 1 / o.fps);
       o.onProgress(i + 1, frames);
     }
