@@ -24,6 +24,7 @@ export class PreviewEngine {
   /** WebCodecs decoders for files the <video> player can't play, by media id. */
   private decoded = new Map<string, DecodedSource | null>();
   private fontWait = new Set<string>();
+  private retry = 0;
   private seekInfo = new WeakMap<HTMLVideoElement, SeekInfo>();
   private lastUi = 0;
   private clips: Clip[] = [];
@@ -287,8 +288,18 @@ export class PreviewEngine {
       return { c, dec: null, el: this.videoFor(c) };
     });
     for (const { c, el } of layers) if (el) this.sync(c, el, t);
-    // while playing, keep the last picture until every visible clip has a frame
-    if (this.playing && layers.some(({ el }) => el && el.readyState < 2 && !el.error)) return;
+    // keep the last picture until every visible clip has a frame (while playing and while scrubbing),
+    // instead of flashing black during a seek; 'seeked' / 'loadeddata' draw again
+    if (layers.some(({ el }) => el && (el.readyState < 2 || (!this.playing && el.seeking)) && !el.error)) {
+      // safety net in case no 'seeked' / 'loadeddata' event comes
+      if (!this.playing && !this.retry) {
+        this.retry = window.setTimeout(() => {
+          this.retry = 0;
+          if (!this.playing) this.draw(this.time);
+        }, 120);
+      }
+      return;
+    }
     g.fillStyle = '#000';
     g.fillRect(0, 0, W, H);
     for (const { c, el, dec } of layers) {
