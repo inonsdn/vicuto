@@ -1,15 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Clip, Doc, MediaItem, TrackId } from '../types';
 import { TRACKS, trackKind } from '../types';
-import { MIN_CLIP, clipEnd, clipLen, makeRange, moveClip, snap, snapMove, snapPoints, trimEnd, trimStart } from '../lib/timeline';
+import { MIN_CLIP, clipEnd, clipLen, makeRange, moveClip, snap, snapMove, snapPoints, trimEnd, trimStart, updateClip } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
-import { dbToGain, fmtDb, fmtPrecise, fmtShort } from '../lib/time';
+import { dbToFrac, dbToGain, fmtDb, fmtPrecise, fmtShort, fracToDb } from '../lib/time';
 import { dragState } from './dragState';
 import { IMagnet, ISelect, ISplit, ITrash } from './Icons';
 import { Waveform } from './Waveform';
 
 const HEAD = 112;
-const TRACK_H: Record<'video' | 'audio', number> = { video: 76, audio: 56 };
+const TRACK_H: Record<'video' | 'audio', number> = { video: 100, audio: 64 };
 const TICK_STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200];
 
 interface Props {
@@ -36,13 +36,16 @@ interface Props {
   onZoom: (dir: 1 | -1) => void;
 }
 
-type DragMode = 'move' | 'l' | 'r';
+type DragMode = 'move' | 'l' | 'r' | 'vol';
 interface ClipDrag {
   mode: DragMode;
   id: string;
   base: Doc;
   clip: Clip;
   x0: number;
+  y0: number;
+  /** volume drag: the band's top and height on screen */
+  band?: { top: number; height: number };
   moved: boolean;
   last: Doc;
   lanes: { track: TrackId; top: number; bottom: number }[];
@@ -140,7 +143,12 @@ export function Timeline(p: Props) {
     if (e.button !== 0) return;
     e.stopPropagation();
     p.onSelect(c.id);
-    const h = (e.target as HTMLElement).dataset.handle as 'l' | 'r' | undefined;
+    const h = (e.target as HTMLElement).dataset.handle as 'l' | 'r' | 'vol' | undefined;
+    let band: ClipDrag['band'];
+    if (h === 'vol') {
+      const r = (e.target as HTMLElement).closest('[data-band]')?.getBoundingClientRect();
+      if (r) band = { top: r.top, height: r.height };
+    }
     // window listeners: the clip button is re-created when it changes track, which would drop pointer capture
     const move = (ev: PointerEvent) => onClipMove(ev);
     const up = () => {
@@ -156,14 +164,23 @@ export function Timeline(p: Props) {
       const r = el.getBoundingClientRect();
       return { track: el.dataset.lane as TrackId, top: r.top, bottom: r.bottom };
     });
-    clipDrag.current = { mode: h ?? 'move', id: c.id, base: doc, clip: c, x0: e.clientX, moved: false, last: doc, lanes };
+    clipDrag.current = { mode: h === 'vol' && !band ? 'move' : (h ?? 'move'), id: c.id, base: doc, clip: c, x0: e.clientX, y0: e.clientY, band, moved: false, last: doc, lanes };
   }
   function onClipMove(e: PointerEvent) {
     const d = clipDrag.current;
     if (!d) return;
     const dx = e.clientX - d.x0;
-    if (!d.moved && Math.abs(dx) < 3 && d.mode !== 'move') return;
     const c = d.clip;
+    if (d.mode === 'vol' && d.band) {
+      if (!d.moved && Math.abs(e.clientY - d.y0) < 2) return;
+      const db = fracToDb((e.clientY - d.band.top) / d.band.height);
+      d.moved = true;
+      d.last = updateClip(d.base, c.id, { volumeDb: db, muted: false });
+      setDraggingId(c.id);
+      p.onLive(d.last);
+      return;
+    }
+    if (!d.moved && Math.abs(dx) < 3 && d.mode !== 'move') return;
     let next = d.base;
     if (d.mode === 'move') {
       const lane = d.lanes.find((l) => e.clientY >= l.top && e.clientY < l.bottom && trackKind(l.track) === trackKind(c.track));
@@ -452,15 +469,26 @@ interface ClipProps {
 function ClipView({ clip: c, media: m, pps, selected, dragging, onDown, onSelect }: ClipProps) {
   const video = c.track[0] === 'V';
   const width = Math.max(clipLen(c) * pps - 2, 8);
-  const h = video ? 63 : 43;
+  const h = video ? 87 : 51;
   const rt = m ? mediaStore.get(m.id) : undefined;
   const gain = c.muted ? 0 : dbToGain(c.volumeDb);
   const linked = video && !!m?.hasAudio;
   const name = m?.name ?? 'Missing file';
   const missing = !m?.available;
+  const vol = (bandH: number) => (
+    <span
+      className={'volline' + (c.muted ? ' muted' : '')}
+      style={{ top: Math.round(dbToFrac(c.muted ? -30 : c.volumeDb) * (bandH - 2)) }}
+      data-handle="vol"
+      data-testid="vol-line"
+      title={`Volume ${fmtDb(c.volumeDb, c.muted)}: drag up or down to change`}
+    >
+      {dragging && <span className="voltip tc" style={dbToFrac(c.muted ? -30 : c.volumeDb) < 0.5 ? { top: 4 } : undefined}>{fmtDb(c.volumeDb, c.muted)}</span>}
+    </span>
+  );
   return (
     <button
-      className={'clip' + (selected ? ' sel' : '') + (dragging ? ' dragging' : '') + (missing ? ' missing' : '')}
+      className={'clip' + (video ? ' v' : ' a') + (selected ? ' sel' : '') + (dragging ? ' dragging' : '') + (missing ? ' missing' : '')}
       style={{
         left: c.start * pps + 1,
         width,
@@ -479,11 +507,18 @@ function ClipView({ clip: c, media: m, pps, selected, dragging, onDown, onSelect
       data-testid="clip"
       data-clip-id={c.id}
     >
-      {!video && <Waveform peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={16} gain={gain} color="rgba(27,20,5,0.4)" bottom={3} />}
+      {video && rt?.thumb && <span className="film" style={{ backgroundImage: `url(${rt.thumb})`, bottom: linked ? 36 : 0 }} aria-hidden />}
+      {!video && (
+        <span className="aband" data-band>
+          <Waveform peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={30} gain={gain} color="rgba(27,20,5,0.45)" bottom={0} />
+          {vol(30)}
+        </span>
+      )}
       {linked && (
-        <span className="band" style={{ background: c.muted ? '#6B5A33' : 'var(--audio)' }} data-testid="clip-audio">
-          <Waveform peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={18} gain={gain} color="rgba(27,20,5,0.42)" bottom={2} />
+        <span className="band" style={{ background: c.muted ? '#6B5A33' : 'var(--audio)' }} data-testid="clip-audio" data-band>
+          <Waveform peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={34} gain={gain} color="rgba(27,20,5,0.45)" bottom={0} />
           <span className="vol tc">Audio · {fmtDb(c.volumeDb, c.muted)}</span>
+          {vol(36)}
         </span>
       )}
       <span className="name">{name}</span>

@@ -37,3 +37,9 @@ export function fmtDb(db: number, muted: boolean): string {
   if (db === 0) return '0 dB';
   return `${db > 0 ? '+' : '−'}${Math.abs(db)} dB`;
 }
+
+export const VOL_MIN = -30;
+export const VOL_MAX = 12;
+/** Volume line: 0 = top of the band (+12 dB), 1 = bottom (−30 dB). */
+export const dbToFrac = (db: number) => (VOL_MAX - Math.min(VOL_MAX, Math.max(VOL_MIN, db))) / (VOL_MAX - VOL_MIN);
+export const fracToDb = (f: number) => Math.round(VOL_MAX - Math.min(1, Math.max(0, f)) * (VOL_MAX - VOL_MIN));

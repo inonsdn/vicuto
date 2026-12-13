@@ -10,10 +10,18 @@ interface Props {
   gain: number;
   color: string;
   bottom?: number;
+  /** 'bottom' draws upward from the bottom edge, like Final Cut; 'center' mirrors around the middle */
+  anchor?: 'bottom' | 'center';
+}
+
+/** Loudness on a dB scale (like Final Cut), so quiet sound is still visible: −48 dB → 0, 0 dB → 1. */
+function waveHeight(amp: number): number {
+  if (!(amp > 0)) return 0;
+  return Math.min(1, Math.max(0, (20 * Math.log10(amp) + 48) / 48));
 }
 
 /** Draws the sound of [from, to) seconds of a source as a mirrored waveform. */
-export function Waveform({ peaks, from, to, width, height, gain, color, bottom = 0 }: Props) {
+export function Waveform({ peaks, from, to, width, height, gain, color, bottom = 0, anchor = 'bottom' }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const cw = Math.max(1, Math.min(4000, Math.round(width)));
   useEffect(() => {
@@ -35,10 +43,9 @@ export function Waveform({ peaks, from, to, width, height, gain, color, bottom =
       const i1 = Math.max(i0 + 1, Math.floor(from * PEAKS_PER_SEC + (x + 1) * perPx));
       let m = 0;
       for (let i = i0; i < i1 && i < peaks.length; i++) if (peaks[i] > m) m = peaks[i];
-      const a = Math.min(1, m * gain);
-      const h = Math.max(dpr * 0.5, a * (H - 2));
-      g.fillRect(x, mid - h / 2, 1, h);
+      const h = Math.max(dpr * 0.5, waveHeight(m * gain) * (H - 2));
+      g.fillRect(x, anchor === 'bottom' ? H - h : mid - h / 2, 1, h);
     }
-  }, [peaks, from, to, cw, height, gain, color]);
+  }, [peaks, from, to, cw, height, gain, color, anchor]);
   return <canvas ref={ref} className="wave" style={{ height, bottom }} aria-hidden />;
 }

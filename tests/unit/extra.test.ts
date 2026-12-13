@@ -6,7 +6,7 @@ import {
 } from '../../src/lib/timeline';
 import { historyReducer, type History } from '../../src/state/history';
 import { encodeWav, readWavHeader } from '../../src/lib/wav';
-import { dbToGain, fmtDb, fmtPrecise, fmtTC } from '../../src/lib/time';
+import { dbToFrac, dbToGain, fmtDb, fmtPrecise, fmtTC, fracToDb } from '../../src/lib/time';
 import { checkUrl, wavNameFor } from '../../src/lib/urlAudio';
 import { estimateMB, videoBitrate } from '../../src/engine/exportOptions';
 
@@ -316,5 +316,20 @@ describe('wav and formatting', () => {
     expect(videoBitrate('720', 'std')).toBe(5_000_000);
     expect(estimateMB(0, '720', 'draft')).toBe(1);
     expect(estimateMB(60, '1080', 'std')).toBe(Math.round(((10_000_000 + 192_000) * 60) / 8 / 1e6));
+  });
+});
+
+describe('volume line mapping', () => {
+  it('maps +12 dB to the top and −30 dB to the bottom, clamped', () => {
+    expect(dbToFrac(12)).toBe(0);
+    expect(dbToFrac(-30)).toBe(1);
+    expect(dbToFrac(0)).toBeCloseTo(12 / 42);
+    expect(dbToFrac(50)).toBe(0);
+    expect(dbToFrac(-99)).toBe(1);
+  });
+  it('round-trips whole dB values and clamps outside the band', () => {
+    for (let db = -30; db <= 12; db++) expect(fracToDb(dbToFrac(db))).toBe(db);
+    expect(fracToDb(-1)).toBe(12);
+    expect(fracToDb(2)).toBe(-30);
   });
 });
