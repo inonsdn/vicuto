@@ -32,3 +32,4 @@ export const IMagnet = mk(<path d="M6 3v8a6 6 0 0012 0V3M6 7h4M14 7h4" />);
 export const ICheck = mk(<><circle cx="12" cy="12" r="9" /><path d="M8 12.5l3 3 5-6" /></>);
 export const IWarn = mk(<><path d="M12 3l10 18H2z" /><path d="M12 10v5M12 18v.5" /></>);
 export const IClose = mk(<path d="M6 6l12 12M18 6L6 18" />);
+export const IRange = mk(<><path d="M4 4v16M20 4v16" /><rect x="7" y="8" width="10" height="8" rx="1" strokeDasharray="2 2" /></>);

@@ -57,3 +57,49 @@ test('waveform band and volume line: dragging the line changes the clip volume, 
   await expect(page.getByLabel('Volume', { exact: true })).toHaveValue('12');
   expect(errors).toEqual([]);
 });
+
+test('range tool removes a part of a clip on the picked tracks, leaving a gap; undo restores it', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.getByTestId('import-file').setInputFiles([fx('clip.mp4'), fx('tone.mp3')]);
+  await expect(page.getByTestId('bin-item')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Add clip.mp4 to timeline' }).click(); // V1 0..5
+  await page.getByRole('button', { name: 'Add tone.mp3 to timeline' }).click(); // A1 0..4
+  // zoom so 1 s = 56 px (400%)
+  for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(page.getByText('400%')).toBeVisible();
+  await page.keyboard.press('r');
+  await expect(page.getByRole('button', { name: 'Range tool' })).toHaveAttribute('aria-pressed', 'true');
+
+  // drag from 1 s on V1 to 2 s on A1 (snap off for exact times)
+  await page.getByRole('button', { name: 'Snap' }).click();
+  const v1 = (await page.getByTestId('lane-V1').boundingBox())!;
+  const a1 = (await page.getByTestId('lane-A1').boundingBox())!;
+  await page.mouse.move(v1.x + 56, v1.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(v1.x + 90, a1.y + 20, { steps: 4 });
+  await page.mouse.move(v1.x + 112, a1.y + 20, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.getByTestId('cut-label')).toHaveText('0:01.0 – 0:02.0 · V1, A1');
+  await expect(page.getByTestId('cut-V1')).toBeVisible();
+  await expect(page.getByTestId('cut-A1')).toBeVisible();
+  await expect(page.getByTestId('cut-V2')).toHaveCount(0);
+
+  await page.keyboard.press('Delete');
+  await expect(page.getByTestId('lane-V1').getByTestId('clip')).toHaveCount(2);
+  await expect(page.getByTestId('lane-A1').getByTestId('clip')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'clip.mp4, 0:00.0 to 0:01.0' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'clip.mp4, 0:02.0 to 0:05.0' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'tone.mp3, 0:02.0 to 0:04.0' })).toBeVisible();
+  await expect(page.getByTestId('cut-label')).toHaveCount(0);
+
+  // the right part still plays the same source time: select it, source in is 2 s
+  await page.keyboard.press('a');
+  await page.getByRole('button', { name: 'clip.mp4, 0:02.0 to 0:05.0' }).click({ position: { x: 20, y: 20 } });
+  await expect(page.getByTestId('src-in')).toHaveText('0:02.0');
+
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('lane-V1').getByTestId('clip')).toHaveCount(1);
+  await expect(page.getByTestId('lane-A1').getByTestId('clip')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});

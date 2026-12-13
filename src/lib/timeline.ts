@@ -248,3 +248,41 @@ export function usage(clips: Clip[]): Map<string, number> {
   for (const c of clips) m.set(c.mediaId, (m.get(c.mediaId) ?? 0) + 1);
   return m;
 }
+
+/** A part of the timeline picked with the Range tool: time a..b on some tracks. */
+export interface Cut {
+  a: number;
+  b: number;
+  tracks: TrackId[];
+}
+
+const CRUMB = 0.02; // pieces shorter than this are dropped
+
+/**
+ * Takes [a, b) out of every clip on `tracks`, leaving an empty (transparent) gap.
+ * Clips are trimmed, removed or split in two; nothing else moves.
+ */
+export function removeRange(doc: Doc, tracks: TrackId[], a: number, b: number): Doc {
+  const lo = Math.max(0, Math.min(a, b));
+  const hi = Math.max(a, b);
+  if (hi - lo < 1e-6 || !tracks.length) return doc;
+  let changed = false;
+  const clips = doc.clips.flatMap((c): Clip[] => {
+    const s = c.start;
+    const e = clipEnd(c);
+    if (!tracks.includes(c.track) || e <= lo + 1e-9 || s >= hi - 1e-9) return [c];
+    changed = true;
+    const out: Clip[] = [];
+    if (lo - s >= CRUMB) out.push({ ...c, out: c.in + (lo - s) });
+    if (e - hi >= CRUMB) out.push({ ...c, id: out.length ? uid('c') : c.id, start: hi, in: c.in + (hi - s) });
+    return out;
+  });
+  return changed ? { ...doc, clips } : doc;
+}
+
+/** Tracks between two tracks (inclusive), in timeline order. */
+export function tracksBetween(t1: TrackId, t2: TrackId, order: readonly TrackId[]): TrackId[] {
+  const i = order.indexOf(t1);
+  const j = order.indexOf(t2);
+  return order.slice(Math.min(i, j), Math.max(i, j) + 1);
+}
