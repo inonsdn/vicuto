@@ -1,7 +1,31 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const fx = (f: string) => path.join(import.meta.dirname, 'fixtures', f);
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vicuto-feat-'));
+const gen = (f: string) => path.join(tmp, f);
+
+test.beforeAll(() => {
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red:s=320x180:r=30:d=4',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', gen('red.mp4')]);
+});
+
+/** RGB of the preview canvas at (x, y) in its 1280×720 pixels. */
+async function previewPx(page: Page, x: number, y: number) {
+  return page.getByTestId('preview-canvas').evaluate((c: HTMLCanvasElement, [x, y]) => [...c.getContext('2d')!.getImageData(x, y, 1, 1).data].slice(0, 3), [x, y]);
+}
+/** RGB of an exported frame at time t, pixel (x, y). */
+function filePx(file: string, t: number, x: number, y: number) {
+  const buf = execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-ss', String(t), '-i', file, '-frames:v', '1',
+    '-vf', `crop=4:4:${x - 2}:${y - 2},scale=1:1:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
+  return [buf[0], buf[1], buf[2]];
+}
+const red = ([r, g, b]: number[]) => r > 180 && g < 70 && b < 70;
+const black = ([r, g, b]: number[]) => r < 30 && g < 30 && b < 30;
+const halfRed = ([r, g, b]: number[]) => r > 90 && r < 170 && g < 50 && b < 50;
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -101,5 +125,78 @@ test('range tool removes a part of a clip on the picked tracks, leaving a gap; u
   await page.keyboard.press('Control+z');
   await expect(page.getByTestId('lane-V1').getByTestId('clip')).toHaveCount(1);
   await expect(page.getByTestId('lane-A1').getByTestId('clip')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test('clip transform: scale, position, crop, opacity in the Clip panel and drag in the preview; export matches', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.getByTestId('import-file').setInputFiles([gen('red.mp4')]);
+  await expect(page.getByTestId('bin-item')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Add red.mp4 to timeline' }).click();
+  await page.getByTestId('ruler').click({ position: { x: 14, y: 10 } }); // 1 s
+  await expect.poll(() => previewPx(page, 100, 360).then(red)).toBe(true);
+  await expect(page.getByTestId('tf-box')).toBeVisible();
+
+  const set = async (label: string, v: string) => {
+    const f = page.getByLabel(label, { exact: true });
+    await f.fill(v);
+    await f.press('Enter');
+  };
+  await set('Scale', '50');
+  await set('Position X', '25');
+  // picture is now 640×360 centred at (960, 360)
+  await expect.poll(() => previewPx(page, 960, 360).then(red)).toBe(true);
+  await expect.poll(() => previewPx(page, 320, 360).then(black)).toBe(true);
+  await expect.poll(() => previewPx(page, 960, 100).then(black)).toBe(true);
+
+  await set('Crop left', '50');
+  // picture spans x 640..1280; cropping its left half leaves 960..1280
+  await expect.poll(() => previewPx(page, 900, 360).then(black)).toBe(true);
+  await expect.poll(() => previewPx(page, 1100, 360).then(red)).toBe(true);
+
+  await page.getByLabel('Opacity slider').fill('50');
+  await page.getByLabel('Opacity slider').dispatchEvent('keyup');
+  await expect.poll(() => previewPx(page, 1100, 360).then(halfRed)).toBe(true);
+  await expect(page.getByLabel('Opacity', { exact: true })).toHaveValue('50');
+
+  // drag the picture 25% of the width to the left in the preview
+  const ov = (await page.getByTestId('preview-overlay').boundingBox())!;
+  const sx = ov.width / 1280;
+  await page.mouse.move(ov.x + 1100 * sx, ov.y + 360 * sx);
+  await page.mouse.down();
+  await page.mouse.move(ov.x + 900 * sx, ov.y + 360 * sx, { steps: 5 });
+  await page.mouse.move(ov.x + 780 * sx, ov.y + 360 * sx, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.getByLabel('Position X', { exact: true })).toHaveValue('0');
+  // now visible at 640..960
+  await expect.poll(() => previewPx(page, 800, 360).then(halfRed)).toBe(true);
+  await expect.poll(() => previewPx(page, 1100, 360).then(black)).toBe(true);
+
+  // undo the drag, then redo
+  await page.keyboard.press('Control+z');
+  await expect(page.getByLabel('Position X', { exact: true })).toHaveValue('25');
+  await page.keyboard.press('Control+Shift+z');
+  await expect(page.getByLabel('Position X', { exact: true })).toHaveValue('0');
+
+  // export at 720p: same picture
+  await page.getByRole('button', { name: 'Export MP4' }).click();
+  await page.getByRole('button', { name: /^720p/ }).click();
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  const dl = page.getByTestId('download');
+  await expect(dl).toBeVisible({ timeout: 100_000 });
+  const [download] = await Promise.all([page.waitForEvent('download'), dl.click()]);
+  const file = (await download.path())!;
+  expect(halfRed(filePx(file, 1, 800, 360))).toBe(true);
+  expect(black(filePx(file, 1, 500, 360))).toBe(true); // cropped-off left half
+  expect(black(filePx(file, 1, 1100, 360))).toBe(true); // right of the picture
+  expect(black(filePx(file, 1, 800, 100))).toBe(true); // above the picture
+  await page.keyboard.press('Escape');
+
+  // reset
+  await page.getByRole('group', { name: 'Transform' }).getByRole('button', { name: 'Reset' }).click();
+  await expect(page.getByLabel('Scale', { exact: true })).toHaveValue('100');
+  await expect.poll(() => previewPx(page, 100, 360).then(red)).toBe(true);
   expect(errors).toEqual([]);
 });

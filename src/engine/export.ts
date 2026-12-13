@@ -1,3 +1,4 @@
+import { drawClip } from './compose';
 import {
   ALL_FORMATS,
   AudioBufferSource,
@@ -129,7 +130,13 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
       const [lo, hi] = frameRange.get(c.id)!;
       const times: number[] = [];
       for (let i = lo; i <= hi; i++) if (inRange(c, i)) times.push(origin + c.in + (o.from + i / o.fps - c.start));
-      const sink = new CanvasSink(track, { width: W, height: H, fit: 'contain', poolSize: 2 });
+      // decode at the size the clip will be drawn at (bigger when scaled up, never above the file's own size)
+      const sw = await track.getDisplayWidth();
+      const sh = await track.getDisplayHeight();
+      const s = Math.min(1, Math.min(W / sw, H / sh) * Math.max(1, c.tf?.scale ?? 1));
+      const width = Math.max(2, Math.round((sw * s) / 2) * 2);
+      const height = Math.max(2, Math.round((sh * s) / 2) * 2);
+      const sink = new CanvasSink(track, { width, height, fit: 'fill', poolSize: 2 });
       return { input, gen: sink.canvasesAtTimestamps(times) };
     } catch (e) {
       input.dispose();
@@ -170,7 +177,7 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
           r = opened;
         }
         const { value } = await r.gen.next();
-        if (value) g.drawImage(value.canvas as CanvasImageSource, 0, 0, W, H);
+        if (value) drawClip(g, value.canvas as CanvasImageSource, value.canvas.width, value.canvas.height, W, H, c.tf);
         if (i === frameRange.get(c.id)![1]) await closeReader(c.id);
       }
       await vSource.add(i / o.fps, 1 / o.fps);
