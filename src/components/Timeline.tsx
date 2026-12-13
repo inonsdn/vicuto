@@ -1,0 +1,438 @@
+import { useMemo, useRef, useState } from 'react';
+import type { Clip, Doc, MediaItem, TrackId } from '../types';
+import { TRACKS, trackKind } from '../types';
+import { MIN_CLIP, clipEnd, clipLen, makeRange, moveClip, snap, snapMove, snapPoints, trimEnd, trimStart } from '../lib/timeline';
+import { mediaStore } from '../lib/mediaStore';
+import { dbToGain, fmtDb, fmtPrecise, fmtShort } from '../lib/time';
+import { dragState } from './dragState';
+import { IMagnet, ISelect, ISplit, ITrash } from './Icons';
+import { Waveform } from './Waveform';
+
+const HEAD = 112;
+const TRACK_H: Record<'video' | 'audio', number> = { video: 76, audio: 56 };
+const TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800];
+
+interface Props {
+  doc: Doc;
+  length: number;
+  media: Map<string, MediaItem>;
+  selected: string | null;
+  playhead: number;
+  pps: number;
+  zoomLabel: string;
+  snapOn: boolean;
+  onSelect: (id: string | null) => void;
+  onLive: (doc: Doc) => void;
+  onCommit: (doc: Doc, base: Doc) => void;
+  onSeek: (t: number) => void;
+  onDropMedia: (m: MediaItem, track: TrackId, t: number) => void;
+  onSplit: () => void;
+  onRemove: () => void;
+  onToggleSnap: () => void;
+  onSetIn: () => void;
+  onSetOut: () => void;
+  onClearRange: () => void;
+  onLength: (delta: number) => void;
+  onZoom: (dir: 1 | -1) => void;
+}
+
+type DragMode = 'move' | 'l' | 'r';
+interface ClipDrag {
+  mode: DragMode;
+  id: string;
+  base: Doc;
+  clip: Clip;
+  x0: number;
+  moved: boolean;
+  last: Doc;
+  lanes: { track: TrackId; top: number; bottom: number }[];
+}
+interface RangeDrag {
+  mode: 'new' | 'a' | 'b' | 'move';
+  base: Doc;
+  t0: number;
+  x0: number;
+  moved: boolean;
+  last: Doc;
+}
+
+export function Timeline(p: Props) {
+  const { doc, length, media, selected, playhead, pps, snapOn } = p;
+  const innerRef = useRef<HTMLDivElement>(null);
+  const clipDrag = useRef<ClipDrag | null>(null);
+  const rangeDrag = useRef<RangeDrag | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropTrack, setDropTrack] = useState<TrackId | null>(null);
+
+  const laneW = Math.ceil(length * pps + 80);
+  const thr = 8 / pps;
+  const range = doc.range;
+
+  const ticks = useMemo(() => {
+    const step = TICK_STEPS.find((s) => s * pps >= 64) ?? 3600;
+    const out: number[] = [];
+    for (let t = 0; t <= length + 60 / pps; t += step) out.push(t);
+    return out;
+  }, [pps, length]);
+
+  const xToT = (clientX: number, el: Element) => (clientX - el.getBoundingClientRect().left) / pps;
+  const points = (exclude: string | null) => snapPoints(doc.clips, exclude, playhead, range);
+
+  // ---- clips ----
+  function onClipDown(e: React.PointerEvent, c: Clip) {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    p.onSelect(c.id);
+    const h = (e.target as HTMLElement).dataset.handle as 'l' | 'r' | undefined;
+    // window listeners: the clip button is re-created when it changes track, which would drop pointer capture
+    const move = (ev: PointerEvent) => onClipMove(ev);
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      onClipUp();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    const lanes = [...(innerRef.current?.querySelectorAll<HTMLElement>('[data-lane]') ?? [])].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { track: el.dataset.lane as TrackId, top: r.top, bottom: r.bottom };
+    });
+    clipDrag.current = { mode: h ?? 'move', id: c.id, base: doc, clip: c, x0: e.clientX, moved: false, last: doc, lanes };
+  }
+  function onClipMove(e: PointerEvent) {
+    const d = clipDrag.current;
+    if (!d) return;
+    const dx = e.clientX - d.x0;
+    if (!d.moved && Math.abs(dx) < 3 && d.mode !== 'move') return;
+    const c = d.clip;
+    let next = d.base;
+    if (d.mode === 'move') {
+      const lane = d.lanes.find((l) => e.clientY >= l.top && e.clientY < l.bottom && trackKind(l.track) === trackKind(c.track));
+      const track = lane?.track ?? c.track;
+      if (!d.moved && Math.abs(dx) < 3 && track === c.track) return;
+      let s = c.start + dx / pps;
+      if (snapOn) s = snapMove(s, clipLen(c), points(c.id), thr);
+      next = moveClip(d.base, c.id, track, s);
+    } else if (d.mode === 'l') {
+      let s = c.start + dx / pps;
+      if (snapOn) s = snap(s, points(c.id), thr);
+      next = trimStart(d.base, c.id, s);
+    } else {
+      let en = clipEnd(c) + dx / pps;
+      if (snapOn) en = snap(en, points(c.id), thr);
+      next = trimEnd(d.base, c.id, en, media.get(c.mediaId)?.duration ?? c.out);
+    }
+    if (!d.moved) setDraggingId(c.id);
+    d.moved = true;
+    d.last = next;
+    p.onLive(next);
+  }
+  function onClipUp() {
+    const d = clipDrag.current;
+    clipDrag.current = null;
+    setDraggingId(null);
+    if (d?.moved) p.onCommit(d.last, d.base);
+  }
+
+  // ---- ruler (playhead) ----
+  const scrub = useRef(false);
+  function onRulerDown(e: React.PointerEvent) {
+    if (e.button !== 0) return;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    scrub.current = true;
+    p.onSeek(Math.min(length, Math.max(0, xToT(e.clientX, e.currentTarget))));
+  }
+  function onRulerMove(e: React.PointerEvent) {
+    if (scrub.current) p.onSeek(Math.min(length, Math.max(0, xToT(e.clientX, e.currentTarget))));
+  }
+
+  // ---- export range strip ----
+  function onRangeDown(e: React.PointerEvent) {
+    if (e.button !== 0) return;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const t = Math.max(0, Math.min(length, xToT(e.clientX, e.currentTarget)));
+    const edge = 7 / pps;
+    let mode: RangeDrag['mode'] = 'new';
+    if (range) {
+      if (Math.abs(t - range.a) <= edge) mode = 'a';
+      else if (Math.abs(t - range.b) <= edge) mode = 'b';
+      else if (t > range.a && t < range.b) mode = 'move';
+    }
+    rangeDrag.current = { mode, base: doc, t0: t, x0: e.clientX, moved: false, last: doc };
+  }
+  function onRangeMove(e: React.PointerEvent) {
+    const d = rangeDrag.current;
+    if (!d) return;
+    if (!d.moved && Math.abs(e.clientX - d.x0) < 3) return;
+    d.moved = true;
+    let t = Math.max(0, Math.min(length, xToT(e.clientX, e.currentTarget)));
+    const pts = snapPoints(doc.clips, null, playhead, null);
+    if (snapOn) t = snap(t, pts, thr);
+    const r0 = d.base.range;
+    let r = null;
+    if (d.mode === 'new' || !r0) r = makeRange(d.t0, t, length);
+    else if (d.mode === 'a') r = makeRange(t, r0.b, length);
+    else if (d.mode === 'b') r = makeRange(r0.a, t, length);
+    else {
+      const len = r0.b - r0.a;
+      const a = Math.max(0, Math.min(length - len, r0.a + (t - d.t0)));
+      r = makeRange(a, a + len, length);
+    }
+    d.last = { ...d.base, range: r ?? (d.mode === 'new' ? d.base.range : r0) };
+    p.onLive(d.last);
+  }
+  function onRangeUp() {
+    const d = rangeDrag.current;
+    rangeDrag.current = null;
+    if (d?.moved) p.onCommit(d.last, d.base);
+  }
+
+  const selClip = doc.clips.find((c) => c.id === selected) ?? null;
+  const canSplit = !!selClip && playhead >= selClip.start + MIN_CLIP && playhead <= clipEnd(selClip) - MIN_CLIP;
+
+  return (
+    <section aria-label="Timeline" className="tl">
+      <div className="tl-bar">
+        <button className="btn icon s34 on" aria-pressed="true" aria-label="Select tool" title="Select and move clips">
+          <ISelect />
+        </button>
+        <button className="btn" onClick={p.onSplit} disabled={!canSplit} title={selClip ? 'Split the selected clip at the playhead (S)' : 'Select a clip first'}>
+          <ISplit size={14} />
+          Split
+        </button>
+        <button className="btn danger" onClick={p.onRemove} disabled={!selClip} title="Remove the selected clip from the timeline (Delete)">
+          <ITrash size={14} />
+          Remove
+        </button>
+        <div className="vsep" aria-hidden />
+        <button className={'btn' + (snapOn ? ' on' : '')} aria-pressed={snapOn} onClick={p.onToggleSnap} title="Snap clips to edges and the playhead">
+          <IMagnet size={14} />
+          Snap
+        </button>
+        <div className="vsep" aria-hidden />
+        <div role="group" aria-label="Export range" className="grp">
+          <span className="lbl">Export range</span>
+          <span className="tc" style={{ fontSize: 12, color: range ? 'var(--accent-soft)' : 'var(--muted)', minWidth: 112 }} data-testid="range-label">
+            {range ? `${fmtPrecise(range.a)} – ${fmtPrecise(range.b)}` : 'Whole timeline'}
+          </span>
+          <button className="btn sm" onClick={p.onSetIn} title="Start the range at the playhead (I)">
+            Set in
+          </button>
+          <button className="btn sm" onClick={p.onSetOut} title="End the range at the playhead (O)">
+            Set out
+          </button>
+          <button className="btn sm" onClick={p.onClearRange} disabled={!range} aria-label="Clear export range">
+            Clear
+          </button>
+        </div>
+        <div className="grow" />
+        <div role="group" aria-label="Timeline length" className="grp" style={{ marginRight: 6 }}>
+          <span className="lbl">Timeline length</span>
+          <button className="btn sm" onClick={() => p.onLength(-10)} aria-label="Shorten timeline by 10 seconds">
+            −10s
+          </button>
+          <span className="tc" style={{ fontSize: 12, minWidth: 44, textAlign: 'center' }} data-testid="tl-length">
+            {fmtShort(length)}
+          </span>
+          <button className="btn sm" onClick={() => p.onLength(10)} aria-label="Extend timeline by 10 seconds">
+            +10s
+          </button>
+        </div>
+        <button className="btn icon s34" onClick={() => p.onZoom(-1)} aria-label="Zoom out" style={{ fontSize: 16 }}>
+          −
+        </button>
+        <span className="tc" style={{ fontSize: 12, color: 'var(--text2)', minWidth: 44, textAlign: 'center' }}>
+          {p.zoomLabel}
+        </span>
+        <button className="btn icon s34" onClick={() => p.onZoom(1)} aria-label="Zoom in" style={{ fontSize: 16 }}>
+          +
+        </button>
+      </div>
+
+      <div className="tl-scroll">
+        <div className="tl-inner" ref={innerRef} style={{ width: HEAD + laneW }}>
+          <div className="tl-row">
+            <div className="tl-head" style={{ height: 22, paddingLeft: 12, fontSize: 10.5, lineHeight: '22px', color: 'var(--muted)', background: 'var(--panel)' }}>
+              Export range
+            </div>
+            <div
+              className="rangestrip"
+              style={{ width: laneW }}
+              onPointerDown={onRangeDown}
+              onPointerMove={onRangeMove}
+              onPointerUp={onRangeUp}
+              onPointerCancel={onRangeUp}
+              data-testid="range-strip"
+              title="Drag to choose the part to export"
+            >
+              {range && (
+                <span className="rangebox tc" style={{ left: range.a * pps, width: Math.max(4, (range.b - range.a) * pps) }}>
+                  <span className="edge" style={{ left: 0 }} />
+                  {fmtPrecise(range.a)} – {fmtPrecise(range.b)}
+                  <span className="edge" style={{ right: 0 }} />
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="tl-row">
+            <div className="tl-head" style={{ height: 28 }} />
+            <div
+              className="ruler"
+              style={{ width: laneW }}
+              onPointerDown={onRulerDown}
+              onPointerMove={onRulerMove}
+              onPointerUp={() => (scrub.current = false)}
+              onPointerCancel={() => (scrub.current = false)}
+              role="slider"
+              aria-label="Playhead"
+              aria-valuemin={0}
+              aria-valuemax={length}
+              aria-valuenow={Math.round(playhead * 10) / 10}
+              aria-valuetext={fmtPrecise(playhead)}
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  p.onSeek(Math.max(0, Math.min(length, playhead + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 5 : 1))));
+                }
+              }}
+              data-testid="ruler"
+            >
+              {ticks.map((t) => (
+                <span key={t} className="tick tc" style={{ left: t * pps }}>
+                  {fmtShort(t)}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {TRACKS.map((tr) => {
+            const h = TRACK_H[tr.kind];
+            const video = tr.kind === 'video';
+            return (
+              <div className="tl-row" key={tr.id}>
+                <div className="tl-head track" style={{ height: h }}>
+                  <span className="tag tc" style={{ background: video ? 'var(--video)' : 'var(--audio)', color: video ? '#fff' : 'var(--audio-ink)' }}>
+                    {tr.id}
+                  </span>
+                  <span style={{ fontSize: 12, color: 'var(--text2)' }}>{tr.name}</span>
+                </div>
+                <div
+                  className={'lane' + (dropTrack === tr.id ? ' drop' : '')}
+                  data-lane={tr.id}
+                  data-testid={`lane-${tr.id}`}
+                  style={{ width: laneW, height: h, background: video ? '#14171B' : '#121519' }}
+                  onPointerDown={(e) => {
+                    if (e.target === e.currentTarget) p.onSelect(null);
+                  }}
+                  onDragOver={(e) => {
+                    const m = dragState.media;
+                    if (m && m.kind === tr.kind) {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'copy';
+                      if (dropTrack !== tr.id) setDropTrack(tr.id);
+                    }
+                  }}
+                  onDragLeave={() => setDropTrack(null)}
+                  onDrop={(e) => {
+                    const m = dragState.media;
+                    setDropTrack(null);
+                    if (!m || m.kind !== tr.kind) return;
+                    e.preventDefault();
+                    let t = Math.max(0, xToT(e.clientX, e.currentTarget));
+                    if (snapOn) t = snap(t, points(null), thr);
+                    p.onDropMedia(m, tr.id, t);
+                    dragState.media = null;
+                  }}
+                >
+                  {doc.clips
+                    .filter((c) => c.track === tr.id)
+                    .map((c) => (
+                      <ClipView
+                        key={c.id}
+                        clip={c}
+                        media={media.get(c.mediaId)}
+                        pps={pps}
+                        selected={c.id === selected}
+                        dragging={c.id === draggingId}
+                        onDown={onClipDown}
+                        onSelect={() => p.onSelect(c.id)}
+                      />
+                    ))}
+                </div>
+              </div>
+            );
+          })}
+
+          {range && <div className="overlay rangeov" aria-hidden style={{ left: HEAD + range.a * pps, width: (range.b - range.a) * pps }} />}
+          <div className="overlay endzone" aria-hidden style={{ left: HEAD + length * pps }}>
+            <span className="tc">END {fmtShort(length)}</span>
+          </div>
+          <div className="overlay playhead" aria-hidden style={{ left: HEAD + playhead * pps - 1 }} data-testid="playhead" />
+        </div>
+      </div>
+      <p className="shortcuts">
+        <kbd>Space</kbd> play · <kbd>S</kbd> split · <kbd>Del</kbd> remove · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy and paste a clip at the playhead ·{' '}
+        <kbd>I</kbd>/<kbd>O</kbd> set range · drag clip edges to trim or extend
+      </p>
+    </section>
+  );
+}
+
+interface ClipProps {
+  clip: Clip;
+  media: MediaItem | undefined;
+  pps: number;
+  selected: boolean;
+  dragging: boolean;
+  onDown: (e: React.PointerEvent, c: Clip) => void;
+  onSelect: () => void;
+}
+
+function ClipView({ clip: c, media: m, pps, selected, dragging, onDown, onSelect }: ClipProps) {
+  const video = c.track[0] === 'V';
+  const width = Math.max(clipLen(c) * pps - 2, 8);
+  const h = video ? 63 : 43;
+  const rt = m ? mediaStore.get(m.id) : undefined;
+  const gain = c.muted ? 0 : dbToGain(c.volumeDb);
+  const linked = video && !!m?.hasAudio;
+  const name = m?.name ?? 'Missing file';
+  const missing = !m?.available;
+  return (
+    <button
+      className={'clip' + (selected ? ' sel' : '') + (dragging ? ' dragging' : '') + (missing ? ' missing' : '')}
+      style={{
+        left: c.start * pps + 1,
+        width,
+        height: h,
+        background: video ? 'var(--video)' : 'var(--audio)',
+        color: video ? '#fff' : 'var(--audio-ink)',
+        boxShadow: selected ? '0 0 0 2px #fff' : 'inset 0 0 0 1px rgba(0,0,0,0.3)',
+        zIndex: selected ? 2 : 1,
+      }}
+      aria-label={`${name}, ${fmtPrecise(c.start)} to ${fmtPrecise(clipEnd(c))}${missing ? ', file missing' : ''}`}
+      aria-pressed={selected}
+      onPointerDown={(e) => onDown(e, c)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') onSelect();
+      }}
+      data-testid="clip"
+      data-clip-id={c.id}
+    >
+      {!video && <Waveform peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={16} gain={gain} color="rgba(27,20,5,0.4)" bottom={3} />}
+      {linked && (
+        <span className="band" style={{ background: c.muted ? '#6B5A33' : 'var(--audio)' }} data-testid="clip-audio">
+          <Waveform peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={18} gain={gain} color="rgba(27,20,5,0.42)" bottom={2} />
+          <span className="vol tc">Audio · {fmtDb(c.volumeDb, c.muted)}</span>
+        </span>
+      )}
+      <span className="name">{name}</span>
+      {!linked && <span className="dur tc">{fmtPrecise(clipLen(c))}</span>}
+      <span className="handle l" data-handle="l" aria-hidden />
+      <span className="handle r" data-handle="r" aria-hidden />
+    </button>
+  );
+}

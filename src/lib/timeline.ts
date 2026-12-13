@@ -1,0 +1,245 @@
+import type { Clip, Doc, MediaItem, Range, TrackId } from '../types';
+import { trackKind } from '../types';
+
+export const MIN_CLIP = 0.1;
+export const MIN_TIMELINE = 10;
+
+let counter = 0;
+export const uid = (p: string) => `${p}${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+export const clipLen = (c: Clip) => c.out - c.in;
+export const clipEnd = (c: Clip) => c.start + clipLen(c);
+
+export function contentEnd(clips: Clip[]): number {
+  let e = 0;
+  for (const c of clips) e = Math.max(e, clipEnd(c));
+  return e;
+}
+
+/** Real length of the timeline: never shorter than its content. */
+export function timelineLength(doc: Doc): number {
+  return Math.max(doc.length, Math.ceil(contentEnd(doc.clips) - 1e-6), MIN_TIMELINE);
+}
+
+/** Grows the stored length when clips run past it (auto-grow). */
+export function normalize(doc: Doc): Doc {
+  const length = timelineLength(doc);
+  return length === doc.length ? doc : { ...doc, length };
+}
+
+export function setLength(doc: Doc, length: number): Doc {
+  const min = Math.max(MIN_TIMELINE, Math.ceil(contentEnd(doc.clips) - 1e-6));
+  const next = Math.max(min, Math.round(length));
+  let range = doc.range;
+  if (range && range.a >= next) range = null;
+  else if (range && range.b > next) range = { a: range.a, b: next };
+  if (next === doc.length && range === doc.range) return doc;
+  return { ...doc, length: next, range };
+}
+
+export function trackClips(clips: Clip[], track: TrackId, excludeId?: string): Clip[] {
+  return clips.filter((c) => c.track === track && c.id !== excludeId).sort((a, b) => a.start - b.start);
+}
+
+export function trackEnd(clips: Clip[], track: TrackId): number {
+  return contentEnd(trackClips(clips, track));
+}
+
+/**
+ * Finds the start position closest to `desired` where a clip of length `len`
+ * fits on `track` without overlapping other clips.
+ */
+export function freeSlot(clips: Clip[], track: TrackId, len: number, desired: number, excludeId?: string): number {
+  const others = trackClips(clips, track, excludeId);
+  const gaps: [number, number][] = [];
+  let cursor = 0;
+  for (const o of others) {
+    if (o.start > cursor) gaps.push([cursor, o.start]);
+    cursor = Math.max(cursor, clipEnd(o));
+  }
+  gaps.push([cursor, Infinity]);
+  let best = Infinity;
+  let bestDist = Infinity;
+  const eps = 1e-9;
+  for (const [g0, g1] of gaps) {
+    if (g1 - g0 + eps < len) continue;
+    const s = Math.min(Math.max(desired, g0), g1 - len);
+    const d = Math.abs(s - desired);
+    if (d < bestDist) {
+      bestDist = d;
+      best = s;
+    }
+  }
+  return Math.max(0, best);
+}
+
+export function makeClip(media: MediaItem, track: TrackId, start: number): Clip {
+  return { id: uid('c'), mediaId: media.id, track, start, in: 0, out: media.duration, volumeDb: 0, muted: false };
+}
+
+/** Picks the track a media item goes to when added with "+". */
+export function defaultTrack(clips: Clip[], media: MediaItem): TrackId {
+  if (media.kind === 'video') return 'V1';
+  return trackEnd(clips, 'A1') <= trackEnd(clips, 'A2') ? 'A1' : 'A2';
+}
+
+export function addClip(doc: Doc, media: MediaItem, track?: TrackId, at?: number): { doc: Doc; id: string } {
+  const t = track ?? defaultTrack(doc.clips, media);
+  if (trackKind(t) !== media.kind) throw new Error(`Cannot put ${media.kind} on ${t}`);
+  const len = media.duration;
+  const desired = at ?? trackEnd(doc.clips, t);
+  const clip = makeClip(media, t, 0);
+  clip.start = freeSlot(doc.clips, t, len, Math.max(0, desired));
+  return { doc: normalize({ ...doc, clips: [...doc.clips, clip] }), id: clip.id };
+}
+
+/** Pastes a copy of `src` near `at` on its track (or `track`). */
+export function pasteClip(doc: Doc, src: Clip, at: number, track?: TrackId): { doc: Doc; id: string } {
+  const t = track && trackKind(track) === trackKind(src.track) ? track : src.track;
+  const clip: Clip = { ...src, id: uid('c'), track: t };
+  clip.start = freeSlot(doc.clips, t, clipLen(src), Math.max(0, at));
+  return { doc: normalize({ ...doc, clips: [...doc.clips, clip] }), id: clip.id };
+}
+
+const replace = (doc: Doc, c: Clip): Doc => normalize({ ...doc, clips: doc.clips.map((x) => (x.id === c.id ? c : x)) });
+
+export function moveClip(doc: Doc, id: string, track: TrackId, desiredStart: number): Doc {
+  const c = doc.clips.find((x) => x.id === id);
+  if (!c) return doc;
+  const t = trackKind(track) === trackKind(c.track) ? track : c.track;
+  const start = freeSlot(doc.clips, t, clipLen(c), Math.max(0, desiredStart), id);
+  if (start === c.start && t === c.track) return doc;
+  return replace(doc, { ...c, track: t, start });
+}
+
+function neighbours(doc: Doc, c: Clip) {
+  const others = trackClips(doc.clips, c.track, c.id);
+  let prevEnd = 0;
+  let nextStart = Infinity;
+  for (const o of others) {
+    if (clipEnd(o) <= c.start + 1e-9) prevEnd = Math.max(prevEnd, clipEnd(o));
+    else if (o.start >= clipEnd(c) - 1e-9) nextStart = Math.min(nextStart, o.start);
+  }
+  return { prevEnd, nextStart };
+}
+
+/** Moves the clip's left edge to `newStart` (trims or extends the start, end stays put). */
+export function trimStart(doc: Doc, id: string, newStart: number): Doc {
+  const c = doc.clips.find((x) => x.id === id);
+  if (!c) return doc;
+  const { prevEnd } = neighbours(doc, c);
+  const lo = Math.max(prevEnd, c.start - c.in, 0);
+  const hi = clipEnd(c) - MIN_CLIP;
+  const s = Math.min(Math.max(newStart, lo), hi);
+  const delta = s - c.start;
+  if (Math.abs(delta) < 1e-9) return doc;
+  return replace(doc, { ...c, start: s, in: c.in + delta });
+}
+
+/** Moves the clip's right edge to `newEnd` (trims or extends the end). */
+export function trimEnd(doc: Doc, id: string, newEnd: number, mediaDuration: number): Doc {
+  const c = doc.clips.find((x) => x.id === id);
+  if (!c) return doc;
+  const { nextStart } = neighbours(doc, c);
+  const lo = c.start + MIN_CLIP;
+  const hi = Math.min(nextStart, c.start + (mediaDuration - c.in));
+  const e = Math.min(Math.max(newEnd, lo), hi);
+  const out = c.in + (e - c.start);
+  if (Math.abs(out - c.out) < 1e-9) return doc;
+  return replace(doc, { ...c, out });
+}
+
+export function splitClip(doc: Doc, id: string, t: number): { doc: Doc; rightId: string | null } {
+  const c = doc.clips.find((x) => x.id === id);
+  if (!c || t < c.start + MIN_CLIP - 1e-9 || t > clipEnd(c) - MIN_CLIP + 1e-9) return { doc, rightId: null };
+  const cut = c.in + (t - c.start);
+  const left: Clip = { ...c, out: cut };
+  const right: Clip = { ...c, id: uid('c'), start: t, in: cut };
+  const clips = doc.clips.flatMap((x) => (x.id === id ? [left, right] : [x]));
+  return { doc: { ...doc, clips }, rightId: right.id };
+}
+
+/** Keeps clips inside a source that became shorter (e.g. relinked to another file). */
+export function clampToSource(doc: Doc, mediaId: string, duration: number): Doc {
+  let changed = false;
+  const clips = doc.clips.flatMap((c) => {
+    if (c.mediaId !== mediaId || c.out <= duration + 1e-6) return [c];
+    changed = true;
+    if (c.in >= duration - MIN_CLIP) return [];
+    return [{ ...c, out: duration }];
+  });
+  return changed ? { ...doc, clips } : doc;
+}
+
+export function removeClip(doc: Doc, id: string): Doc {
+  return { ...doc, clips: doc.clips.filter((c) => c.id !== id) };
+}
+
+export function updateClip(doc: Doc, id: string, patch: Partial<Pick<Clip, 'volumeDb' | 'muted'>>): Doc {
+  const c = doc.clips.find((x) => x.id === id);
+  if (!c) return doc;
+  if (Object.entries(patch).every(([k, v]) => c[k as keyof Clip] === v)) return doc;
+  return replace(doc, { ...c, ...patch });
+}
+
+export function makeRange(a: number, b: number, length: number): Range | null {
+  let lo = Math.max(0, Math.min(a, b));
+  let hi = Math.min(length, Math.max(a, b));
+  if (hi - lo < MIN_CLIP) return null;
+  lo = Math.round(lo * 100) / 100;
+  hi = Math.round(hi * 100) / 100;
+  return { a: lo, b: hi };
+}
+
+/** Clips that are on screen / audible at time t. */
+export function clipsAt(clips: Clip[], t: number): Clip[] {
+  return clips.filter((c) => c.start <= t + 1e-9 && t < clipEnd(c) - 1e-9);
+}
+
+/** The visible video clip at t: Video 2 wins over Video 1. */
+export function topVideoAt(clips: Clip[], t: number): Clip | null {
+  const at = clipsAt(clips, t);
+  return at.find((c) => c.track === 'V2') ?? at.find((c) => c.track === 'V1') ?? null;
+}
+
+export function snapPoints(clips: Clip[], excludeId: string | null, playhead: number, range: Range | null): number[] {
+  const pts = [0, playhead];
+  for (const c of clips) {
+    if (c.id === excludeId) continue;
+    pts.push(c.start, clipEnd(c));
+  }
+  if (range) pts.push(range.a, range.b);
+  return pts;
+}
+
+/** Returns the snapped value of t, or t if no point is within `threshold`. */
+export function snap(t: number, points: number[], threshold: number): number {
+  let best = t;
+  let bestD = threshold;
+  for (const p of points) {
+    const d = Math.abs(p - t);
+    if (d <= bestD) {
+      bestD = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
+/** Snaps a moving clip by its start or its end, whichever is closer to a point. */
+export function snapMove(start: number, len: number, points: number[], threshold: number): number {
+  const s1 = snap(start, points, threshold);
+  const e1 = snap(start + len, points, threshold);
+  const d1 = Math.abs(s1 - start);
+  const d2 = Math.abs(e1 - (start + len));
+  if (s1 !== start && (e1 === start + len || d1 <= d2)) return s1;
+  if (e1 !== start + len) return e1 - len;
+  return start;
+}
+
+/** How many clips use each media item. */
+export function usage(clips: Clip[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const c of clips) m.set(c.mediaId, (m.get(c.mediaId) ?? 0) + 1);
+  return m;
+}
