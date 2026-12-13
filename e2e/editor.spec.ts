@@ -195,3 +195,46 @@ test('preview shows the right frame for a file whose timestamps start at 2 s', a
   expect(v3).toBeGreaterThan(140);
   expect(v3).toBeLessThan(210);
 });
+
+test('Shift + scroll moves the timeline sideways, Ctrl + scroll zooms around the mouse', async ({ page }) => {
+  await page.getByTestId('import-file').setInputFiles([fx('clip.mp4')]);
+  for (let i = 0; i < 8; i++) await page.getByRole('button', { name: 'Add clip.mp4 to timeline' }).click();
+  await page.getByRole('button', { name: 'Extend timeline by 10 seconds' }).click();
+  const sc = page.getByTestId('tl-scroll');
+  const box = (await sc.boundingBox())!;
+  const scrollLeft = () => sc.evaluate((el) => el.scrollLeft);
+  const zoom = () => page.getByText(/^\d+%$/).textContent();
+
+  // Ctrl + scroll up zooms in; the time under the mouse stays under the mouse
+  const mx = box.x + 112 + 20 * 14; // 0:20 at 100 %
+  await page.mouse.move(mx, box.y + 60);
+  expect(await zoom()).toBe('100%');
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -120);
+  await page.keyboard.up('Control');
+  await expect.poll(zoom).toBe('150%');
+  const s1 = await scrollLeft();
+  expect(Math.abs(s1 + (mx - box.x) - 112 - 20 * 21)).toBeLessThan(2); // 21 px per second at 150 %
+
+  // Ctrl + scroll down zooms out again
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, 120);
+  await page.keyboard.up('Control');
+  await expect.poll(zoom).toBe('100%');
+
+  // Shift + scroll moves sideways
+  await page.keyboard.down('Control');
+  for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -120);
+  await page.keyboard.up('Control');
+  await expect.poll(zoom).not.toBe('100%');
+  const before = await scrollLeft();
+  await page.keyboard.down('Shift');
+  await page.mouse.wheel(0, 200);
+  await page.keyboard.up('Shift');
+  await expect.poll(scrollLeft).toBeGreaterThan(before + 100);
+  const mid = await scrollLeft();
+  await page.keyboard.down('Shift');
+  await page.mouse.wheel(0, -150);
+  await page.keyboard.up('Shift');
+  await expect.poll(scrollLeft).toBeLessThan(mid - 100);
+});

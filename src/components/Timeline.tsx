@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Clip, Doc, MediaItem, TrackId } from '../types';
 import { TRACKS, trackKind } from '../types';
 import { MIN_CLIP, clipEnd, clipLen, makeRange, moveClip, snap, snapMove, snapPoints, trimEnd, trimStart } from '../lib/timeline';
@@ -59,6 +59,60 @@ interface RangeDrag {
 export function Timeline(p: Props) {
   const { doc, length, media, selected, playhead, pps, snapOn } = p;
   const innerRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // after a zoom, keep `t` at the same distance `x` from the left edge of the visible timeline
+  const zoomAnchor = useRef<{ t: number; x: number } | null>(null);
+  const wheelZoom = useRef(0);
+  const latest = useRef({ pps, playhead, onZoom: p.onZoom });
+  useLayoutEffect(() => {
+    latest.current = { pps, playhead, onZoom: p.onZoom };
+  });
+
+  const zoomAround = (dir: 1 | -1, t: number, x: number) => {
+    zoomAnchor.current = { t, x };
+    latest.current.onZoom(dir);
+  };
+  const zoomButton = (dir: 1 | -1) => {
+    const el = scrollRef.current;
+    if (!el) return p.onZoom(dir);
+    const x = HEAD + playhead * pps - el.scrollLeft;
+    const visible = x >= HEAD && x <= el.clientWidth;
+    zoomAround(dir, playhead, visible ? x : HEAD + (el.clientWidth - HEAD) / 2);
+  };
+  useLayoutEffect(() => {
+    const a = zoomAnchor.current;
+    const el = scrollRef.current;
+    if (!a || !el) return;
+    zoomAnchor.current = null;
+    el.scrollLeft = Math.max(0, HEAD + a.t * pps - a.x);
+  }, [pps]);
+
+  // Shift + wheel scrolls sideways, Ctrl/Cmd + wheel (or trackpad pinch) zooms around the mouse
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1;
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        wheelZoom.current += e.deltaY * scale;
+        const step = 60;
+        if (Math.abs(wheelZoom.current) < step) return;
+        const dir = wheelZoom.current < 0 ? 1 : -1;
+        wheelZoom.current = 0;
+        const x = e.clientX - el.getBoundingClientRect().left;
+        const t = Math.max(0, (el.scrollLeft + x - HEAD) / latest.current.pps);
+        zoomAround(dir, t, x);
+      } else if (e.shiftKey) {
+        e.preventDefault();
+        const d = (Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * scale;
+        el.scrollLeft += d;
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const clipDrag = useRef<ClipDrag | null>(null);
   const rangeDrag = useRef<RangeDrag | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -240,18 +294,18 @@ export function Timeline(p: Props) {
             +10s
           </button>
         </div>
-        <button className="btn icon s34" onClick={() => p.onZoom(-1)} aria-label="Zoom out" style={{ fontSize: 16 }}>
+        <button className="btn icon s34" onClick={() => zoomButton(-1)} aria-label="Zoom out" title="Zoom out (Ctrl + scroll)" style={{ fontSize: 16 }}>
           −
         </button>
         <span className="tc" style={{ fontSize: 12, color: 'var(--text2)', minWidth: 44, textAlign: 'center' }}>
           {p.zoomLabel}
         </span>
-        <button className="btn icon s34" onClick={() => p.onZoom(1)} aria-label="Zoom in" style={{ fontSize: 16 }}>
+        <button className="btn icon s34" onClick={() => zoomButton(1)} aria-label="Zoom in" title="Zoom in (Ctrl + scroll)" style={{ fontSize: 16 }}>
           +
         </button>
       </div>
 
-      <div className="tl-scroll">
+      <div className="tl-scroll" ref={scrollRef} data-testid="tl-scroll">
         <div className="tl-inner" ref={innerRef} style={{ width: HEAD + laneW }}>
           <div className="tl-row">
             <div className="tl-head" style={{ height: 22, paddingLeft: 12, fontSize: 10.5, lineHeight: '22px', color: 'var(--muted)', background: 'var(--panel)' }}>
@@ -376,7 +430,7 @@ export function Timeline(p: Props) {
       </div>
       <p className="shortcuts">
         <kbd>Space</kbd> play · <kbd>S</kbd> split · <kbd>Del</kbd> remove · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy and paste a clip at the playhead ·{' '}
-        <kbd>I</kbd>/<kbd>O</kbd> set range · drag clip edges to trim or extend
+        <kbd>I</kbd>/<kbd>O</kbd> set range · <kbd>Shift</kbd>+scroll move sideways · <kbd>Ctrl</kbd>+scroll zoom · drag clip edges to trim or extend
       </p>
     </section>
   );
