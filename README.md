@@ -19,7 +19,7 @@ A video editor that runs entirely in the browser. No server and no database: med
 
 ### Keyboard
 
-Space play/pause · S split · Delete remove · Ctrl+C / Ctrl+V copy / paste clip · I / O set range in / out · Home / End · Ctrl+Z / Ctrl+Shift+Z
+Space play/pause · Shift+scroll move the timeline sideways · Ctrl+scroll zoom the timeline · S split · Delete remove · Ctrl+C / Ctrl+V copy / paste clip · I / O set range in / out · Home / End · Ctrl+Z / Ctrl+Shift+Z
 
 ### Limits
 
