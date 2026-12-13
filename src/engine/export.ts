@@ -100,23 +100,50 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
   };
   const vclips = o.clips.filter((c) => c.track[0] === 'V' && clipEnd(c) > o.from && c.start < o.to);
   vclips.sort((a, b) => (a.track === 'V1' ? 0 : 1) - (b.track === 'V1' ? 0 : 1));
-  const inputs: Input[] = [];
-  const readers = new Map<string, AsyncGenerator<WrappedCanvas | null>>();
-  try {
-    for (const c of vclips) {
-      const rt = mediaStore.get(c.mediaId);
-      if (!rt) continue;
-      const input = new Input({ source: new BlobSource(rt.file), formats: ALL_FORMATS });
-      inputs.push(input);
+  // A frame reader (decoder) is opened when its clip's first frame comes up and closed after its last one,
+  // so a clip used many times never holds many decoders at once.
+  interface Reader {
+    input: Input;
+    gen: AsyncGenerator<WrappedCanvas | null>;
+  }
+  const frameRange = new Map<string, [number, number]>();
+  for (const c of vclips) {
+    let lo = -1;
+    let hi = -1;
+    for (let i = 0; i < frames; i++) {
+      if (!inRange(c, i)) continue;
+      if (lo < 0) lo = i;
+      hi = i;
+    }
+    if (lo >= 0) frameRange.set(c.id, [lo, hi]);
+  }
+  const readers = new Map<string, Reader>();
+  const openReader = async (c: Clip): Promise<Reader | null> => {
+    const rt = mediaStore.get(c.mediaId);
+    if (!rt) return null;
+    const input = new Input({ source: new BlobSource(rt.file), formats: ALL_FORMATS });
+    try {
       const track = await input.getPrimaryVideoTrack();
       if (!track || !(await track.canDecode())) throw new Error(`Cannot read the video in ${mediaById.get(c.mediaId)?.name ?? 'a clip'}.`);
-      const first = await track.getFirstTimestamp();
+      const origin = Math.max(0, await input.getFirstTimestamp());
+      const [lo, hi] = frameRange.get(c.id)!;
       const times: number[] = [];
-      for (let i = 0; i < frames; i++) if (inRange(c, i)) times.push(first + c.in + (o.from + i / o.fps - c.start));
+      for (let i = lo; i <= hi; i++) if (inRange(c, i)) times.push(origin + c.in + (o.from + i / o.fps - c.start));
       const sink = new CanvasSink(track, { width: W, height: H, fit: 'contain', poolSize: 2 });
-      readers.set(c.id, sink.canvasesAtTimestamps(times));
+      return { input, gen: sink.canvasesAtTimestamps(times) };
+    } catch (e) {
+      input.dispose();
+      throw e;
     }
-
+  };
+  const closeReader = async (id: string) => {
+    const r = readers.get(id);
+    if (!r) return;
+    readers.delete(id);
+    await r.gen.return(undefined).catch(() => {});
+    r.input.dispose();
+  };
+  try {
     await output.start();
     let audioDone = o.from;
     const pumpAudio = async (until: number) => {
@@ -135,10 +162,16 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
       g.fillRect(0, 0, W, H);
       for (const c of vclips) {
         if (!inRange(c, i)) continue;
-        const r = readers.get(c.id);
-        if (!r) continue;
-        const { value } = await r.next();
+        let r = readers.get(c.id);
+        if (!r) {
+          const opened = await openReader(c);
+          if (!opened) continue;
+          readers.set(c.id, opened);
+          r = opened;
+        }
+        const { value } = await r.gen.next();
         if (value) g.drawImage(value.canvas as CanvasImageSource, 0, 0, W, H);
+        if (i === frameRange.get(c.id)![1]) await closeReader(c.id);
       }
       await vSource.add(i / o.fps, 1 / o.fps);
       o.onProgress(i + 1, frames);
@@ -153,7 +186,6 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
     if (output.state !== 'finalized' && output.state !== 'canceled') await output.cancel().catch(() => {});
     throw e;
   } finally {
-    for (const r of readers.values()) await r.return(undefined).catch(() => {});
-    inputs.forEach((i) => i.dispose());
+    for (const id of [...readers.keys()]) await closeReader(id);
   }
 }

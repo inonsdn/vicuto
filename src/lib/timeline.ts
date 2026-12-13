@@ -33,6 +33,7 @@ export function setLength(doc: Doc, length: number): Doc {
   let range = doc.range;
   if (range && range.a >= next) range = null;
   else if (range && range.b > next) range = { a: range.a, b: next };
+  if (next === doc.length && range === doc.range) return doc;
   return { ...doc, length: next, range };
 }
 
@@ -150,12 +151,24 @@ export function trimEnd(doc: Doc, id: string, newEnd: number, mediaDuration: num
 
 export function splitClip(doc: Doc, id: string, t: number): { doc: Doc; rightId: string | null } {
   const c = doc.clips.find((x) => x.id === id);
-  if (!c || t <= c.start + MIN_CLIP / 2 || t >= clipEnd(c) - MIN_CLIP / 2) return { doc, rightId: null };
+  if (!c || t < c.start + MIN_CLIP - 1e-9 || t > clipEnd(c) - MIN_CLIP + 1e-9) return { doc, rightId: null };
   const cut = c.in + (t - c.start);
   const left: Clip = { ...c, out: cut };
   const right: Clip = { ...c, id: uid('c'), start: t, in: cut };
   const clips = doc.clips.flatMap((x) => (x.id === id ? [left, right] : [x]));
   return { doc: { ...doc, clips }, rightId: right.id };
+}
+
+/** Keeps clips inside a source that became shorter (e.g. relinked to another file). */
+export function clampToSource(doc: Doc, mediaId: string, duration: number): Doc {
+  let changed = false;
+  const clips = doc.clips.flatMap((c) => {
+    if (c.mediaId !== mediaId || c.out <= duration + 1e-6) return [c];
+    changed = true;
+    if (c.in >= duration - MIN_CLIP) return [];
+    return [{ ...c, out: duration }];
+  });
+  return changed ? { ...doc, clips } : doc;
 }
 
 export function removeClip(doc: Doc, id: string): Doc {
@@ -165,6 +178,7 @@ export function removeClip(doc: Doc, id: string): Doc {
 export function updateClip(doc: Doc, id: string, patch: Partial<Pick<Clip, 'volumeDb' | 'muted'>>): Doc {
   const c = doc.clips.find((x) => x.id === id);
   if (!c) return doc;
+  if (Object.entries(patch).every(([k, v]) => c[k as keyof Clip] === v)) return doc;
   return replace(doc, { ...c, ...patch });
 }
 

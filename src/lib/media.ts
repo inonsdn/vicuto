@@ -39,6 +39,10 @@ function probeElement(url: string, kind: 'video' | 'audio'): Promise<{ duration:
   });
 }
 
+function fmtSize(b: number) {
+  return b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1)} MB`;
+}
+
 export interface ProbeResult {
   item: MediaItem;
   thumb?: string;
@@ -56,7 +60,8 @@ export async function probeFile(file: File, opts: { id?: string; sourceUrl?: str
   let thumb: string | undefined;
   const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
   try {
-    duration = await input.computeDuration();
+    // media time 0 = the file's first timestamp (what <video> and decodeAudioData use too)
+    duration = (await input.computeDuration()) - Math.max(0, await input.getFirstTimestamp());
     const vt = kind === 'video' ? await input.getPrimaryVideoTrack() : null;
     const at = await input.getPrimaryAudioTrack();
     hasAudio = !!at;
@@ -101,7 +106,7 @@ export async function probeFile(file: File, opts: { id?: string; sourceUrl?: str
     width,
     height,
     hasAudio,
-    meta: opts.meta ?? (kind === 'video' && width && height ? `${width}×${height}` : `${ext} · ${(file.size / 1048576).toFixed(1)} MB`),
+    meta: opts.meta ?? (kind === 'video' && width && height ? `${width}×${height}` : `${ext} · ${fmtSize(file.size)}`),
     size: file.size,
     sourceUrl: opts.sourceUrl,
     available: true,

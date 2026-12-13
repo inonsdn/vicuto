@@ -64,6 +64,10 @@ export async function importAudioFromUrl(
     chunks.push(new Uint8Array(await res.arrayBuffer()));
   }
   const blob = new Blob(chunks as BlobPart[], { type });
+  const stop = () => {
+    if (signal?.aborted) throw new DOMException('Import cancelled', 'AbortError');
+  };
+  stop();
   onStep('decode', 0);
   let buf: AudioBuffer | null;
   try {
@@ -72,8 +76,10 @@ export async function importAudioFromUrl(
     buf = null;
   }
   if (!buf) throw new UrlImportError('The file was downloaded but has no sound this browser can read.');
+  stop();
   onStep('wav', 0);
   const wav = await toWav(buf);
+  stop();
   onStep('wav', 100);
   return new File([wav], wavNameFor(u, res.headers.get('content-disposition')), { type: 'audio/wav' });
 }

@@ -49,6 +49,7 @@ export function AudioUrlDialog({ onClose, onImported, onAddToTimeline }: Props) 
         },
         abort.current.signal,
       );
+      if (abort.current.signal.aborted) return;
       const m = await onImported(file, url.trim());
       setPct(100);
       setItem(m);
@@ -62,7 +63,7 @@ export function AudioUrlDialog({ onClose, onImported, onAddToTimeline }: Props) 
 
   const idx = STEPS.findIndex(([s]) => s === step);
   return (
-    <Dialog title="Import audio from URL" id="audio-title" onClose={close}>
+    <Dialog title="Import audio from URL" id="audio-title" onClose={close} busy={phase === 'busy'}>
       {phase === 'form' && (
         <>
           <div className="field">

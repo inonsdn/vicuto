@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { IClose } from './Icons';
 
-export function Dialog({ title, id, onClose, children }: { title: string; id: string; onClose: () => void; children: ReactNode }) {
+export function Dialog({ title, id, onClose, children, busy }: { title: string; id: string; onClose: () => void; children: ReactNode; busy?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
@@ -33,7 +33,7 @@ export function Dialog({ title, id, onClose, children }: { title: string; id: st
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return (
-    <div className="scrim" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="scrim" onPointerDown={(e) => !busy && e.target === e.currentTarget && onClose()}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby={id} ref={ref}>
         <div className="dialog-h">
           <h2 id={id}>{title}</h2>

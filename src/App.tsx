@@ -3,6 +3,7 @@ import type { Clip, Doc, MediaItem, TrackId } from './types';
 import { historyReducer } from './state/history';
 import {
   addClip,
+  clampToSource,
   clipEnd,
   clipsAt,
   makeRange,
@@ -65,6 +66,10 @@ export default function App() {
   const mediaVersion = useSyncExternalStore(mediaStore.subscribe, mediaStore.version);
 
   const length = timelineLength(doc);
+  // a volume drag that never finished must not leak into the next edit
+  useEffect(() => {
+    volBase.current = null;
+  }, [selected, hist.past.length, hist.future.length]);
   const mediaMap = useMemo(() => new Map(media.map((m) => [m.id, m])), [media]);
   const used = useMemo(() => usage(doc.clips), [doc.clips]);
   const pps = ZOOMS[zoomI];
@@ -101,12 +106,13 @@ export default function App() {
   const togglePlay = useCallback(async () => {
     const e = engine.current;
     if (!e) return;
-    if (e.isPlaying) {
+    if (e.isPlaying || e.isStarting) {
       setPlayhead(e.pause());
       setPlaying(false);
     } else {
       setPlaying(true);
       await e.play(playhead);
+      if (!e.isPlaying) setPlaying(false);
     }
   }, [playhead]);
 
@@ -172,14 +178,18 @@ export default function App() {
           toast(`${f.name} is ${item.kind === 'video' ? 'a video' : 'audio'}, but ${m.name} was ${m.kind === 'video' ? 'a video' : 'audio'}.`, true);
           return;
         }
-        if (Math.abs(item.duration - m.duration) > 0.5) toast(`${f.name} has a different length than ${m.name}. Clips may need trimming.`);
-        setMedia((ms) => ms.map((x) => (x.id === m.id ? { ...item, duration: Math.max(item.duration, 0.1) } : x)));
+        if (Math.abs(item.duration - m.duration) > 0.5) toast(`${f.name} has a different length than ${m.name}. Clips were fitted to the new file.`);
+        setMedia((ms) => ms.map((x) => (x.id === m.id ? item : x)));
+        if (item.duration < m.duration) {
+          const fitted = clampToSource(doc, m.id, item.duration);
+          if (fitted !== doc) commit(fitted);
+        }
         ensureAudio(item);
       } catch (e) {
         toast((e as Error).message, true);
       }
     },
-    [toast],
+    [toast, doc, commit],
   );
 
   const addToTimeline = useCallback(
@@ -251,11 +261,11 @@ export default function App() {
         dispatch({ type: 'redo' });
       } else if (mod && k === 'c') {
         copy();
-      } else if (e.key === ' ' && !tgt.closest('button')) {
+      } else if (e.key === ' ') {
+        // real buttons handle Space themselves; timeline clips and the ruler don't
+        if (tgt.closest('button') && !tgt.closest('[data-clip-id]')) return;
         e.preventDefault();
         togglePlay();
-      } else if (e.key === ' ' && tgt.closest('button')) {
-        // let buttons handle space themselves
       } else if (!mod && k === 's') {
         split();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -330,7 +340,7 @@ export default function App() {
   // ---- preview info ----
   const top = topVideoAt(doc.clips, playhead);
   const sounding = clipsAt(doc.clips, playhead)
-    .filter((c) => !c.muted && mediaMap.get(c.mediaId)?.hasAudio)
+    .filter((c) => !c.muted && mediaMap.get(c.mediaId)?.hasAudio && mediaMap.get(c.mediaId)?.available)
     .map((c) => mediaMap.get(c.mediaId)!.name);
   const missingCount = media.filter((m) => !m.available && !m.sourceUrl).length;
 
@@ -392,6 +402,9 @@ export default function App() {
         <section aria-label="Preview" className="preview">
           <div className="screen">
             <canvas ref={canvasRef} width={1280} height={720} data-testid="preview-canvas" />
+            {top && !mediaMap.get(top.mediaId)?.available && (
+              <span className="nothing">{mediaMap.get(top.mediaId)?.name ?? 'This file'} is missing. Import it again to see it.</span>
+            )}
             {!top && <span className="nothing">{doc.clips.length ? 'No video at the playhead' : 'Add clips to the timeline to see them here'}</span>}
             <span className="badge tc" style={{ left: 10 }}>
               {fmtTC(playhead)}
@@ -431,11 +444,12 @@ export default function App() {
           onTrimOut={(d) => selClip && commit(trimEnd(doc, selClip.id, clipEnd(selClip) + d, mediaMap.get(selClip.mediaId)?.duration ?? selClip.out))}
           onVolume={(db, done) => {
             if (!selClip) return;
-            volBase.current ??= doc;
-            const next = updateClip(volBase.current, selClip.id, { volumeDb: db });
+            const base = volBase.current ?? doc;
+            volBase.current = base;
+            const next = updateClip(base, selClip.id, { volumeDb: db, muted: false });
             if (done) {
-              commit(next, volBase.current);
               volBase.current = null;
+              if (next !== base) commit(next, base);
             } else live(next);
           }}
           onMute={() => selClip && commit(updateClip(doc, selClip.id, { muted: !selClip.muted }))}
@@ -464,8 +478,10 @@ export default function App() {
         onClearRange={() => commit({ ...doc, range: null })}
         onLength={(d) => {
           const next = setLength(doc, length + d);
-          if (d < 0 && next.length === length) toast('The timeline cannot be shorter than its clips.');
-          commit(next);
+          if (d < 0 && timelineLength(next) === length) {
+            toast(doc.clips.length ? 'The timeline cannot be shorter than its clips.' : 'The timeline is at its shortest (10 seconds).');
+          }
+          if (next !== doc) commit(next);
         }}
         onZoom={(dir) => setZoomI((i) => Math.max(0, Math.min(ZOOMS.length - 1, i + dir)))}
       />

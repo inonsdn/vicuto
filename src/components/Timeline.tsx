@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import type { Clip, Doc, MediaItem, TrackId } from '../types';
 import { TRACKS, trackKind } from '../types';
-import { clipEnd, clipLen, makeRange, moveClip, snap, snapMove, snapPoints, trimEnd, trimStart } from '../lib/timeline';
+import { MIN_CLIP, clipEnd, clipLen, makeRange, moveClip, snap, snapMove, snapPoints, trimEnd, trimStart } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToGain, fmtDb, fmtPrecise, fmtShort } from '../lib/time';
-import { dragState } from './SourceBin';
+import { dragState } from './dragState';
 import { IMagnet, ISelect, ISplit, ITrash } from './Icons';
 import { Waveform } from './Waveform';
 
@@ -84,14 +84,24 @@ export function Timeline(p: Props) {
     e.stopPropagation();
     p.onSelect(c.id);
     const h = (e.target as HTMLElement).dataset.handle as 'l' | 'r' | undefined;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    // window listeners: the clip button is re-created when it changes track, which would drop pointer capture
+    const move = (ev: PointerEvent) => onClipMove(ev);
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      onClipUp();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
     const lanes = [...(innerRef.current?.querySelectorAll<HTMLElement>('[data-lane]') ?? [])].map((el) => {
       const r = el.getBoundingClientRect();
       return { track: el.dataset.lane as TrackId, top: r.top, bottom: r.bottom };
     });
     clipDrag.current = { mode: h ?? 'move', id: c.id, base: doc, clip: c, x0: e.clientX, moved: false, last: doc, lanes };
   }
-  function onClipMove(e: React.PointerEvent) {
+  function onClipMove(e: PointerEvent) {
     const d = clipDrag.current;
     if (!d) return;
     const dx = e.clientX - d.x0;
@@ -180,7 +190,7 @@ export function Timeline(p: Props) {
   }
 
   const selClip = doc.clips.find((c) => c.id === selected) ?? null;
-  const canSplit = !!selClip && playhead > selClip.start + 0.05 && playhead < clipEnd(selClip) - 0.05;
+  const canSplit = !!selClip && playhead >= selClip.start + MIN_CLIP && playhead <= clipEnd(selClip) - MIN_CLIP;
 
   return (
     <section aria-label="Timeline" className="tl">
@@ -349,8 +359,6 @@ export function Timeline(p: Props) {
                         selected={c.id === selected}
                         dragging={c.id === draggingId}
                         onDown={onClipDown}
-                        onMove={onClipMove}
-                        onUp={onClipUp}
                         onSelect={() => p.onSelect(c.id)}
                       />
                     ))}
@@ -381,12 +389,10 @@ interface ClipProps {
   selected: boolean;
   dragging: boolean;
   onDown: (e: React.PointerEvent, c: Clip) => void;
-  onMove: (e: React.PointerEvent) => void;
-  onUp: () => void;
   onSelect: () => void;
 }
 
-function ClipView({ clip: c, media: m, pps, selected, dragging, onDown, onMove, onUp, onSelect }: ClipProps) {
+function ClipView({ clip: c, media: m, pps, selected, dragging, onDown, onSelect }: ClipProps) {
   const video = c.track[0] === 'V';
   const width = Math.max(clipLen(c) * pps - 2, 8);
   const h = video ? 63 : 43;
@@ -410,24 +416,21 @@ function ClipView({ clip: c, media: m, pps, selected, dragging, onDown, onMove, 
       aria-label={`${name}, ${fmtPrecise(c.start)} to ${fmtPrecise(clipEnd(c))}${missing ? ', file missing' : ''}`}
       aria-pressed={selected}
       onPointerDown={(e) => onDown(e, c)}
-      onPointerMove={onMove}
-      onPointerUp={onUp}
-      onPointerCancel={onUp}
       onKeyDown={(e) => {
         if (e.key === 'Enter') onSelect();
       }}
       data-testid="clip"
       data-clip-id={c.id}
     >
-      {!video && <Waveform peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={26} gain={gain} color="rgba(27,20,5,0.45)" bottom={4} />}
+      {!video && <Waveform peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={16} gain={gain} color="rgba(27,20,5,0.4)" bottom={3} />}
       {linked && (
         <span className="band" style={{ background: c.muted ? '#6B5A33' : 'var(--audio)' }} data-testid="clip-audio">
           <Waveform peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={18} gain={gain} color="rgba(27,20,5,0.42)" bottom={2} />
-          <span className="vol tc">{fmtDb(c.volumeDb, c.muted)}</span>
+          <span className="vol tc">Audio · {fmtDb(c.volumeDb, c.muted)}</span>
         </span>
       )}
       <span className="name">{name}</span>
-      <span className="dur tc">{fmtPrecise(clipLen(c))}</span>
+      {!linked && <span className="dur tc">{fmtPrecise(clipLen(c))}</span>}
       <span className="handle l" data-handle="l" aria-hidden />
       <span className="handle r" data-handle="r" aria-hidden />
     </button>

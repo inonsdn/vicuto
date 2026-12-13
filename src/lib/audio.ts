@@ -22,7 +22,7 @@ export async function decodeAudio(blob: Blob, preferContainer: boolean): Promise
       if (!parts.length) return null;
       const rate = parts[0].buffer.sampleRate;
       const chs = Math.min(2, Math.max(...parts.map((p) => p.buffer.numberOfChannels)));
-      const t0 = Math.min(0, parts[0].timestamp);
+      const t0 = Math.max(0, await input.getFirstTimestamp());
       const last = parts[parts.length - 1];
       const frames = Math.ceil((last.timestamp - t0) * rate) + last.buffer.length;
       const out = new AudioBuffer({ length: Math.max(1, frames), numberOfChannels: chs, sampleRate: rate });

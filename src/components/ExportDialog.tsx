@@ -15,6 +15,7 @@ interface Props {
 }
 
 const FPS = [24, 25, 30, 60];
+const CODEC_NAMES: Record<string, string> = { avc: 'H.264', hevc: 'H.265', vp9: 'VP9', av1: 'AV1' };
 const Q: [Quality, string][] = [
   ['draft', 'Draft'],
   ['std', 'Standard'],
@@ -42,7 +43,7 @@ export function ExportDialog({ clips, media, length, range, projectName, onClose
   const [phase, setPhase] = useState<'form' | 'busy' | 'done'>('form');
   const [prog, setProg] = useState({ f: 0, n: 1 });
   const [error, setError] = useState<string | null>(null);
-  const [out, setOut] = useState<{ url: string; mb: number } | null>(null);
+  const [out, setOut] = useState<{ url: string; mb: number; codec: string } | null>(null);
   const abort = useRef<AbortController | null>(null);
 
   useEffect(() => () => abort.current?.abort(), []);
@@ -59,7 +60,7 @@ export function ExportDialog({ clips, media, length, range, projectName, onClose
     abort.current = new AbortController();
     try {
       const { exportMp4 } = await import('../engine/export');
-      const { blob } = await exportMp4({
+      const { blob, videoCodec } = await exportMp4({
         clips,
         media,
         from,
@@ -70,7 +71,7 @@ export function ExportDialog({ clips, media, length, range, projectName, onClose
         signal: abort.current.signal,
         onProgress: (f, n) => setProg({ f, n }),
       });
-      setOut({ url: URL.createObjectURL(blob), mb: Math.max(0.1, Math.round((blob.size / 1048576) * 10) / 10) });
+      setOut({ url: URL.createObjectURL(blob), mb: Math.max(0.1, Math.round((blob.size / 1048576) * 10) / 10), codec: CODEC_NAMES[videoCodec] ?? videoCodec });
       setPhase('done');
     } catch (e) {
       if ((e as Error).name === 'AbortError') {
@@ -85,7 +86,7 @@ export function ExportDialog({ clips, media, length, range, projectName, onClose
   const fileName = (name.trim() || 'export') + '.mp4';
   const pct = Math.round((prog.f / prog.n) * 100);
   return (
-    <Dialog title="Export video" id="export-title" onClose={onClose}>
+    <Dialog title="Export video" id="export-title" onClose={onClose} busy={phase === 'busy'}>
       {phase === 'form' && (
         <>
           <div className="field">
@@ -173,7 +174,7 @@ export function ExportDialog({ clips, media, length, range, projectName, onClose
             <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
               <span style={{ fontWeight: 600, wordBreak: 'break-all' }}>{fileName} is ready</span>
               <span className="sub" style={{ fontSize: 12 }}>
-                {fmtPrecise(from)} – {fmtPrecise(to)} · {RES[res].label} · {fps} fps · {out.mb} MB
+                {scope === 'range' ? 'Range' : 'Whole timeline'} {fmtPrecise(from)} – {fmtPrecise(to)} · {RES[res].label} · {fps} fps · {out.codec} · {out.mb} MB
               </span>
             </span>
           </div>

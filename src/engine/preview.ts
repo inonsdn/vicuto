@@ -23,7 +23,10 @@ export class PreviewEngine {
   private media = new Map<string, MediaItem>();
   private ctx: AudioContext | null = null;
   private sources: AudioScheduledSourceNode[] = [];
+  private gains = new Map<string, GainNode>();
+  private audioKey = '';
   private playing = false;
+  private starting = false;
   private startT = 0;
   private startCtx = 0;
   private startPerf = 0;
@@ -40,8 +43,14 @@ export class PreviewEngine {
     this.g = canvas.getContext('2d')!;
   }
 
+  /** What the audio schedule depends on (not volume, which is changed in place). */
+  private scheduleKey(clips: Clip[]) {
+    return clips
+      .map((c) => `${c.id}:${c.mediaId}:${c.start}:${c.in}:${c.out}:${c.muted}:${mediaStore.get(c.mediaId)?.audio ? 1 : 0}`)
+      .join('|');
+  }
+
   setData(clips: Clip[], media: MediaItem[], length: number) {
-    const changed = clips !== this.clips;
     this.clips = clips;
     this.media = new Map(media.map((m) => [m.id, m]));
     this.length = length;
@@ -56,12 +65,18 @@ export class PreviewEngine {
         this.videos.delete(id);
       }
     }
-    if (changed && this.playing) this.restartAudio();
-    if (!this.playing) this.draw(this.time);
+    if (this.playing) {
+      if (this.scheduleKey(clips) !== this.audioKey) this.restartAudio();
+      else for (const c of clips) this.gains.get(c.id)?.gain.setTargetAtTime(dbToGain(c.volumeDb), this.ctx!.currentTime, 0.02);
+    } else this.draw(this.time);
   }
 
   get isPlaying() {
     return this.playing;
+  }
+
+  get isStarting() {
+    return this.starting;
   }
 
   currentTime() {
@@ -83,8 +98,9 @@ export class PreviewEngine {
   }
 
   async play(from: number) {
-    if (this.playing) return;
+    if (this.playing || this.starting) return;
     if (from >= this.length - 0.05) from = 0;
+    this.starting = true;
     this.ctx ??= new AudioContext({ latencyHint: 'interactive' });
     if (this.ctx.state !== 'running') {
       try {
@@ -93,6 +109,8 @@ export class PreviewEngine {
         /* falls back to performance clock */
       }
     }
+    if (!this.starting) return; // paused while starting
+    this.starting = false;
     this.time = from;
     this.playing = true;
     this.startT = from;
@@ -119,6 +137,7 @@ export class PreviewEngine {
   }
 
   pause() {
+    this.starting = false;
     if (!this.playing) return this.time;
     this.time = this.currentTime();
     this.playing = false;
@@ -139,6 +158,9 @@ export class PreviewEngine {
       s.disconnect();
     }
     this.sources = [];
+    for (const g of this.gains.values()) g.disconnect();
+    this.gains.clear();
+    this.audioKey = '';
   }
 
   private restartAudio() {
@@ -151,6 +173,7 @@ export class PreviewEngine {
     this.startT = t;
     this.startCtx = now;
     this.startPerf = performance.now();
+    this.audioKey = this.scheduleKey(this.clips);
     for (const c of this.clips) {
       if (c.muted) continue;
       const end = clipEnd(c);
@@ -168,6 +191,7 @@ export class PreviewEngine {
       src.connect(gain).connect(ctx.destination);
       src.start(now + (from - t), offset, end - from);
       this.sources.push(src);
+      this.gains.set(c.id, gain);
     }
   }
 
@@ -194,20 +218,57 @@ export class PreviewEngine {
     return el;
   }
 
+  private release(id: string) {
+    const el = this.videos.get(id);
+    if (!el) return;
+    el.pause();
+    el.removeAttribute('src');
+    el.load();
+    this.videos.delete(id);
+  }
+
   /** Draws the frame at t (Video 1 first, Video 2 on top). */
   draw(t: number) {
     const { g, canvas } = this;
     const W = canvas.width;
     const H = canvas.height;
-    g.fillStyle = '#000';
-    g.fillRect(0, 0, W, H);
-    const active = clipsAt(this.clips, t).filter((c) => c.track[0] === 'V');
+    const vclips = this.clips.filter((c) => c.track[0] === 'V');
+    const active = clipsAt(vclips, t);
     active.sort((a, b) => (a.track === 'V1' ? -1 : 1) - (b.track === 'V1' ? -1 : 1));
     const activeIds = new Set(active.map((c) => c.id));
-    for (const [id, el] of this.videos) if (!activeIds.has(id) && !el.paused) el.pause();
-    for (const c of active) {
-      const el = this.videoFor(c);
+    // get the next clips ready so cuts don't flash black; free elements far from the playhead
+    const soon = new Set<string>();
+    for (const c of vclips) {
+      if (activeIds.has(c.id)) continue;
+      if (c.start > t && c.start - t < 1.5) {
+        soon.add(c.id);
+        const el = this.videoFor(c);
+        if (el && !el.seeking && Math.abs(el.currentTime - c.in) > 0.05) el.currentTime = c.in;
+      }
+    }
+    for (const [id, el] of this.videos) {
+      if (activeIds.has(id) || soon.has(id)) continue;
+      if (!el.paused) el.pause();
+      const c = vclips.find((x) => x.id === id);
+      if (!c || t < c.start - 10 || t > clipEnd(c) + 10 || this.videos.size > 12) this.release(id);
+    }
+    const els = active.map((c) => [c, this.videoFor(c)] as const);
+    // while playing, keep the last picture until every visible clip has a frame
+    if (this.playing && els.some(([, el]) => el && el.readyState < 2 && !el.error)) {
+      for (const [c, el] of els) if (el) this.sync(c, el, t);
+      return;
+    }
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, W, H);
+    for (const [c, el] of els) {
       if (!el) continue;
+      this.sync(c, el, t);
+      if (el.readyState >= 2) drawContain(g, el, el.videoWidth, el.videoHeight, W, H);
+    }
+  }
+
+  private sync(c: Clip, el: HTMLVideoElement, t: number) {
+    {
       const target = c.in + (t - c.start);
       if (this.playing) {
         if (el.paused) {
@@ -220,7 +281,6 @@ export class PreviewEngine {
         if (!el.paused) el.pause();
         if (Math.abs(el.currentTime - target) > 0.01 && !el.seeking) el.currentTime = target;
       }
-      if (el.readyState >= 2) drawContain(g, el, el.videoWidth, el.videoHeight, W, H);
     }
   }
 

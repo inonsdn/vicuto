@@ -3,10 +3,8 @@ import type { MediaItem } from '../types';
 import { mediaStore } from '../lib/mediaStore';
 import { fmtShort } from '../lib/time';
 import { ILink, IPlus, IUpload } from './Icons';
+import { DRAG_MIME, dragState } from './dragState';
 
-export const DRAG_MIME = 'application/x-cutline-media';
-/** The media item being dragged from the bin (dataTransfer can't be read during dragover). */
-export const dragState: { media: MediaItem | null } = { media: null };
 
 type Filter = 'all' | 'video' | 'audio';
 
@@ -15,7 +13,7 @@ interface Props {
   usage: Map<string, number>;
   highlight: string | null;
   busy: number;
-  onFiles: (files: File[]) => void;
+  onFiles: (files: File[]) => unknown;
   onAdd: (m: MediaItem) => void;
   onOpenUrl: () => void;
   onRelink: (m: MediaItem, f: File) => void;
@@ -45,12 +43,7 @@ export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpe
           }
         }}
         onDragLeave={() => setOver(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setOver(false);
-          onFiles([...e.dataTransfer.files]);
-        }}
+        onDrop={() => setOver(false)} // the page-wide drop handler imports the files
       >
         <div className="row">
           <label className="upl">
