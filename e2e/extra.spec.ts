@@ -4,6 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+async function clearStoredFiles(page: Page) {
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry('cutline-media', { recursive: true }).catch(() => {});
+    indexedDB.deleteDatabase('cutline-media');
+  });
+}
+
 const fx = (f: string) => path.join(import.meta.dirname, 'fixtures', f);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vicuto-extra-'));
 const gen = (f: string) => path.join(tmp, f);
@@ -456,6 +464,7 @@ test('URL audio is downloaded again after a reload', async ({ page }) => {
   await importUrl(page, 'https://media.vicuto-test.invalid/song.mp3');
   await page.getByRole('button', { name: 'Add to timeline' }).click();
   await page.waitForTimeout(700);
+  await clearStoredFiles(page); // not in browser storage: downloaded again from its link
   await page.reload();
   const clip = lane(page, 'A1').getByTestId('clip');
   await expect(clip).toHaveCount(1);
@@ -470,6 +479,7 @@ test('relink after reload with Find file; a file of the wrong kind is refused', 
   await importFiles(page, [fx('clip.mp4'), fx('tone.mp3')]);
   await page.getByRole('button', { name: 'Add clip.mp4 to timeline' }).click();
   await page.waitForTimeout(700);
+  await clearStoredFiles(page);
   await page.reload();
   const clip = lane(page, 'V1').getByTestId('clip');
   await expect(clip).toHaveAttribute('aria-label', /file missing/);
@@ -504,6 +514,7 @@ test('relink with a shorter file of another name fits the clip to it and warns',
   await importFiles(page, [fx('clip.mp4')]);
   await page.getByRole('button', { name: 'Add clip.mp4 to timeline' }).click();
   await page.waitForTimeout(700);
+  await clearStoredFiles(page);
   await page.reload();
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Find the file clip.mp4' }).click()]);
   await chooser.setFiles(fx('silent.mp4'));

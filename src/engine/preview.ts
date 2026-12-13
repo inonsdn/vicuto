@@ -2,6 +2,13 @@ import type { Clip, MediaItem } from '../types';
 import { clipEnd, clipsAt } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
+import { DecodedSource } from './decodedSource';
+
+interface SeekInfo {
+  at: number; // performance.now() of the last seek while playing
+  latency: number; // how long seeks of this element take, seconds
+  started: number;
+}
 
 export function drawContain(g: CanvasRenderingContext2D, src: CanvasImageSource, sw: number, sh: number, W: number, H: number) {
   if (!sw || !sh) return;
@@ -19,6 +26,10 @@ export function drawContain(g: CanvasRenderingContext2D, src: CanvasImageSource,
 export class PreviewEngine {
   private g: CanvasRenderingContext2D;
   private videos = new Map<string, HTMLVideoElement>();
+  /** WebCodecs decoders for files the <video> player can't play, by media id. */
+  private decoded = new Map<string, DecodedSource | null>();
+  private seekInfo = new WeakMap<HTMLVideoElement, SeekInfo>();
+  private lastUi = 0;
   private clips: Clip[] = [];
   private media = new Map<string, MediaItem>();
   private ctx: AudioContext | null = null;
@@ -130,7 +141,12 @@ export class PreviewEngine {
       }
       this.time = t;
       this.draw(t);
-      this.onTime(t);
+      // the rest of the page only needs ~30 updates a second; the preview itself draws every frame
+      const now = performance.now();
+      if (now - this.lastUi > 33) {
+        this.lastUi = now;
+        this.onTime(t);
+      }
       this.raf = requestAnimationFrame(tick);
     };
     this.raf = requestAnimationFrame(tick);
@@ -206,9 +222,22 @@ export class PreviewEngine {
       el.preload = 'auto';
       el.crossOrigin = 'anonymous';
       el.dataset.src = rt.url;
+      el.dataset.media = c.mediaId;
       el.src = rt.url;
+      el.addEventListener('seeking', () => {
+        const info = this.seekInfo.get(el!) ?? { at: 0, latency: 0.15, started: 0 };
+        info.started = performance.now();
+        this.seekInfo.set(el!, info);
+      });
       el.addEventListener('seeked', () => {
+        const info = this.seekInfo.get(el!);
+        if (info && info.started) info.latency = Math.min(2, info.latency * 0.5 + ((performance.now() - info.started) / 1000) * 0.5);
         if (!this.playing) this.draw(this.time);
+      });
+      el.addEventListener('error', () => {
+        // the browser can't play this file: decode it with WebCodecs instead
+        const mid = el!.dataset.media!;
+        if (!this.decoded.has(mid)) this.useDecoder(mid);
       });
       el.addEventListener('loadeddata', () => {
         if (!this.playing) this.draw(this.time);
@@ -253,19 +282,41 @@ export class PreviewEngine {
       const c = vclips.find((x) => x.id === id);
       if (!c || t < c.start - 10 || t > clipEnd(c) + 10 || this.videos.size > 12) this.release(id);
     }
-    const els = active.map((c) => [c, this.videoFor(c)] as const);
+    const layers = active.map((c) => {
+      const dec = this.decoded.get(c.mediaId);
+      if (dec) {
+        dec.request(this.origin(c) + c.in + (t - c.start), this.playing);
+        return { c, dec, el: null };
+      }
+      return { c, dec: null, el: this.videoFor(c) };
+    });
+    for (const { c, el } of layers) if (el) this.sync(c, el, t);
     // while playing, keep the last picture until every visible clip has a frame
-    if (this.playing && els.some(([, el]) => el && el.readyState < 2 && !el.error)) {
-      for (const [c, el] of els) if (el) this.sync(c, el, t);
-      return;
-    }
+    if (this.playing && layers.some(({ el }) => el && el.readyState < 2 && !el.error)) return;
     g.fillStyle = '#000';
     g.fillRect(0, 0, W, H);
-    for (const [c, el] of els) {
-      if (!el) continue;
-      this.sync(c, el, t);
-      if (el.readyState >= 2) drawContain(g, el, el.videoWidth, el.videoHeight, W, H);
+    for (const { el, dec } of layers) {
+      if (dec?.frame) drawContain(g, dec.frame.canvas as CanvasImageSource, dec.frame.canvas.width, dec.frame.canvas.height, W, H);
+      else if (el && el.readyState >= 2) drawContain(g, el, el.videoWidth, el.videoHeight, W, H);
     }
+  }
+
+  private useDecoder(mediaId: string) {
+    const rt = mediaStore.get(mediaId);
+    if (!rt) return;
+    this.decoded.set(mediaId, null);
+    const dec = new DecodedSource(rt.file, () => {
+      if (!this.playing) this.draw(this.time);
+    });
+    dec.ready.then((ok) => {
+      if (!ok) {
+        dec.dispose();
+        return;
+      }
+      this.decoded.set(mediaId, dec);
+      for (const [id, el] of this.videos) if (el.dataset.media === mediaId) this.release(id);
+      if (!this.playing) this.draw(this.time);
+    });
   }
 
   private origin(c: Clip) {
@@ -276,11 +327,30 @@ export class PreviewEngine {
     {
       const target = this.origin(c) + c.in + (t - c.start);
       if (this.playing) {
+        const info = this.seekInfo.get(el) ?? { at: 0, latency: 0.15, started: 0 };
+        this.seekInfo.set(el, info);
+        const now = performance.now();
         if (el.paused) {
-          if (Math.abs(el.currentTime - target) > 0.05) el.currentTime = target;
+          if (Math.abs(el.currentTime - target) > 0.05 && !el.seeking) {
+            el.currentTime = target + info.latency;
+            info.at = now;
+          }
           el.play().catch(() => {});
-        } else if (Math.abs(el.currentTime - target) > 0.3) {
-          el.currentTime = target;
+          el.playbackRate = 1;
+        } else if (!el.seeking) {
+          // Small differences are smoothed by playing a little faster or slower. Only a big one
+          // jumps, and then ahead by the time a jump takes, so slow-to-seek footage catches up
+          // instead of jumping again and again.
+          const drift = target - el.currentTime;
+          if (Math.abs(drift) > 1 && now - info.at > 1500) {
+            el.currentTime = target + info.latency;
+            info.at = now;
+            el.playbackRate = 1;
+          } else if (Math.abs(drift) > 0.04) {
+            el.playbackRate = Math.max(0.75, Math.min(1.5, 1 + drift));
+          } else {
+            el.playbackRate = 1;
+          }
         }
       } else {
         if (!el.paused) el.pause();
@@ -291,6 +361,8 @@ export class PreviewEngine {
 
   destroy() {
     this.pause();
+    for (const d of this.decoded.values()) d?.dispose();
+    this.decoded.clear();
     for (const el of this.videos.values()) {
       el.removeAttribute('src');
       el.load();

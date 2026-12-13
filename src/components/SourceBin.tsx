@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { MediaItem } from '../types';
 import { mediaStore } from '../lib/mediaStore';
 import { fmtShort } from '../lib/time';
-import { IDownload, ILink, IPlus, IUpload } from './Icons';
+import { IDownload, ILink, IPlus, ITrash, IUpload } from './Icons';
 import { DRAG_MIME, dragState } from './dragState';
 
 
@@ -17,9 +17,10 @@ interface Props {
   onAdd: (m: MediaItem) => void;
   onOpenUrl: () => void;
   onRelink: (m: MediaItem, f: File) => void;
+  onRemove: (m: MediaItem) => void;
 }
 
-export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpenUrl, onRelink }: Props) {
+export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpenUrl, onRelink, onRemove }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
   const [over, setOver] = useState(false);
   const relinkRef = useRef<HTMLInputElement>(null);
@@ -128,13 +129,18 @@ export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpe
                     {m.kind === 'video' ? (m.hasAudio ? 'Video + sound' : 'Video') : 'Audio'} · {m.meta}
                   </span>
                   {!m.available ? (
-                    <span className="used">{m.sourceUrl ? 'Downloading again…' : 'File missing after reload'}</span>
+                    <span className="used">{busy > 0 ? 'Loading…' : m.sourceUrl ? 'Downloading again…' : 'File missing: use Find file'}</span>
                   ) : n > 0 ? (
                     <span className="used">
                       Used {n} {n === 1 ? 'time' : 'times'}
                     </span>
                   ) : null}
                 </span>
+                {n === 0 && (
+                  <button className="btn icon s34 danger" onClick={() => onRemove(m)} aria-label={`Remove ${m.name} from the source bin`} title="Remove from the source bin">
+                    <ITrash />
+                  </button>
+                )}
                 {m.available && m.sourceUrl && rt && (
                   <a className="btn icon s34" href={rt.url} download={m.name} aria-label={`Download ${m.name}`} title="Download the WAV file" draggable={false}>
                     <IDownload />

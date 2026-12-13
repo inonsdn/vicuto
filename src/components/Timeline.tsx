@@ -10,7 +10,7 @@ import { Waveform } from './Waveform';
 
 const HEAD = 112;
 const TRACK_H: Record<'video' | 'audio', number> = { video: 76, audio: 56 };
-const TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800];
+const TICK_STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200];
 
 interface Props {
   doc: Doc;
@@ -124,8 +124,11 @@ export function Timeline(p: Props) {
 
   const ticks = useMemo(() => {
     const step = TICK_STEPS.find((s) => s * pps >= 64) ?? 3600;
-    const out: number[] = [];
-    for (let t = 0; t <= length + 60 / pps; t += step) out.push(t);
+    const out: { t: number; label: string }[] = [];
+    for (let i = 0; i * step <= length + 60 / pps; i++) {
+      const t = i * step;
+      out.push({ t, label: step < 1 ? fmtPrecise(t) : fmtShort(t) });
+    }
     return out;
   }, [pps, length]);
 
@@ -355,9 +358,9 @@ export function Timeline(p: Props) {
               }}
               data-testid="ruler"
             >
-              {ticks.map((t) => (
+              {ticks.map(({ t, label }) => (
                 <span key={t} className="tick tc" style={{ left: t * pps }}>
-                  {fmtShort(t)}
+                  {label}
                 </span>
               ))}
             </div>
