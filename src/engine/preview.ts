@@ -3,6 +3,7 @@ import { clipEnd, clipsAt } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
 import { DecodedSource } from './decodedSource';
+import { drawClip } from './compose';
 
 interface SeekInfo {
   at: number; // performance.now() of the last seek while playing
@@ -10,13 +11,6 @@ interface SeekInfo {
   started: number;
 }
 
-export function drawContain(g: CanvasRenderingContext2D, src: CanvasImageSource, sw: number, sh: number, W: number, H: number) {
-  if (!sw || !sh) return;
-  const s = Math.min(W / sw, H / sh);
-  const w = sw * s;
-  const h = sh * s;
-  g.drawImage(src, (W - w) / 2, (H - h) / 2, w, h);
-}
 
 /**
  * Plays the timeline in the preview canvas. Video comes from muted <video>
@@ -295,9 +289,9 @@ export class PreviewEngine {
     if (this.playing && layers.some(({ el }) => el && el.readyState < 2 && !el.error)) return;
     g.fillStyle = '#000';
     g.fillRect(0, 0, W, H);
-    for (const { el, dec } of layers) {
-      if (dec?.frame) drawContain(g, dec.frame.canvas as CanvasImageSource, dec.frame.canvas.width, dec.frame.canvas.height, W, H);
-      else if (el && el.readyState >= 2) drawContain(g, el, el.videoWidth, el.videoHeight, W, H);
+    for (const { c, el, dec } of layers) {
+      if (dec?.frame) drawClip(g, dec.frame.canvas as CanvasImageSource, dec.frame.canvas.width, dec.frame.canvas.height, W, H, c.tf);
+      else if (el && el.readyState >= 2) drawClip(g, el, el.videoWidth, el.videoHeight, W, H, c.tf);
     }
   }
 

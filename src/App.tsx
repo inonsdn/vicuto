@@ -29,6 +29,8 @@ import { fmtTC } from './lib/time';
 import { PreviewEngine } from './engine/preview';
 import { SourceBin } from './components/SourceBin';
 import { Inspector } from './components/Inspector';
+import { PreviewOverlay } from './components/PreviewOverlay';
+import { isDefaultTf, tfOf } from './engine/compose';
 import { Timeline } from './components/Timeline';
 import { AudioUrlDialog } from './components/AudioUrlDialog';
 import { ExportDialog } from './components/ExportDialog';
@@ -67,6 +69,7 @@ export default function App() {
   const [fileDrag, setFileDrag] = useState(false);
   const clipboard = useRef<Clip | null>(null);
   const volBase = useRef<Doc | null>(null);
+  const tfBase = useRef<Doc | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engine = useRef<PreviewEngine | null>(null);
   const mediaVersion = useSyncExternalStore(mediaStore.subscribe, mediaStore.version);
@@ -464,6 +467,7 @@ export default function App() {
         <section aria-label="Preview" className="preview">
           <div className="screen">
             <canvas ref={canvasRef} width={1280} height={720} data-testid="preview-canvas" />
+            <PreviewOverlay doc={doc} playhead={playhead} media={mediaMap} selected={selected} onSelect={setSelected} onLive={live} onCommit={commit} />
             {top && !mediaMap.get(top.mediaId)?.available && (
               <span className="nothing">{mediaMap.get(top.mediaId)?.name ?? 'This file'} is missing. Import it again to see it.</span>
             )}
@@ -515,6 +519,20 @@ export default function App() {
             } else live(next);
           }}
           onMute={() => selClip && commit(updateClip(doc, selClip.id, { muted: !selClip.muted }))}
+          onTransform={(patch, done) => {
+            if (!selClip) return;
+            const base = tfBase.current ?? doc;
+            tfBase.current = base;
+            const c = base.clips.find((x) => x.id === selClip.id);
+            const tf = patch && c ? { ...tfOf(c.tf), ...patch } : undefined;
+            const nextTf = tf && !isDefaultTf(tf) ? tf : undefined;
+            const next = JSON.stringify(nextTf) === JSON.stringify(c?.tf) ? base : updateClip(base, selClip.id, { tf: nextTf });
+            if (done) {
+              tfBase.current = null;
+              if (next !== base) commit(next, base);
+              else live(base);
+            } else live(next);
+          }}
         />
       </div>
 

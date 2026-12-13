@@ -40,7 +40,29 @@ export interface Clip {
   /** Volume in dB, -30..+12. */
   volumeDb: number;
   muted: boolean;
+  /** Size, position, crop and opacity of a video clip (missing = defaults). */
+  tf?: Transform;
 }
+
+/** Like Final Cut's Transform / Crop / Compositing. */
+export interface Transform {
+  /** Offset of the centre, as a fraction of the frame width / height (0 = centred). */
+  x: number;
+  y: number;
+  /** 1 = fit the frame. */
+  scale: number;
+  /** Degrees, clockwise. */
+  rotation: number;
+  /** Fractions of the picture cut from each edge (0..1). */
+  cropL: number;
+  cropR: number;
+  cropT: number;
+  cropB: number;
+  /** 0..1 */
+  opacity: number;
+}
+
+export const DEFAULT_TF: Transform = { x: 0, y: 0, scale: 1, rotation: 0, cropL: 0, cropR: 0, cropT: 0, cropB: 0, opacity: 1 };
 
 export interface Range {
   a: number;

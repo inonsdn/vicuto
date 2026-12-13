@@ -180,7 +180,7 @@ export function removeClip(doc: Doc, id: string): Doc {
   return { ...doc, clips: doc.clips.filter((c) => c.id !== id) };
 }
 
-export function updateClip(doc: Doc, id: string, patch: Partial<Pick<Clip, 'volumeDb' | 'muted'>>): Doc {
+export function updateClip(doc: Doc, id: string, patch: Partial<Pick<Clip, 'volumeDb' | 'muted' | 'tf'>>): Doc {
   const c = doc.clips.find((x) => x.id === id);
   if (!c) return doc;
   if (Object.entries(patch).every(([k, v]) => c[k as keyof Clip] === v)) return doc;
