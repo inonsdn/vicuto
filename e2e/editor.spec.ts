@@ -171,3 +171,27 @@ test('project survives a reload; files are flagged to re-import', async ({ page 
   await expect(page.getByText(/2 files need re-importing/)).toBeVisible();
   await expect(page.getByTestId('bin-item')).toHaveCount(3);
 });
+
+test('preview shows the right frame for a file whose timestamps start at 2 s', async ({ page }) => {
+  // offset.mp4: brightness grows with time (0 → 240 over 4 s) and its first timestamp is 2 s
+  await page.getByTestId('import-file').setInputFiles([fx('offset.mp4')]);
+  await expect(page.getByText('0:04', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Add offset.mp4 to timeline' }).click();
+  const read = () =>
+    page.evaluate(() => {
+      const c = document.querySelector<HTMLCanvasElement>('[data-testid=preview-canvas]')!;
+      return c.getContext('2d')!.getImageData(c.width / 2, c.height / 2, 1, 1).data[1];
+    });
+  const ruler = (await page.getByTestId('ruler').boundingBox())!;
+  const at = async (t: number) => {
+    await page.mouse.click(ruler.x + t * 14, ruler.y + 10);
+    await expect.poll(read, { timeout: 5000 }).toBeGreaterThan(t * 60 * 0.85 - 10);
+    return read();
+  };
+  const v1 = await at(1);
+  const v3 = await at(3);
+  expect(v1).toBeGreaterThan(30);
+  expect(v1).toBeLessThan(90);
+  expect(v3).toBeGreaterThan(140);
+  expect(v3).toBeLessThan(210);
+});

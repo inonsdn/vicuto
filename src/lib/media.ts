@@ -54,14 +54,16 @@ export async function probeFile(file: File, opts: { id?: string; sourceUrl?: str
   if (!kind) throw new Error(`${file.name}: not a video or audio file.`);
   const url = URL.createObjectURL(file);
   let duration = 0;
+  let origin = 0;
   let width: number | undefined;
   let height: number | undefined;
   let hasAudio = kind === 'audio';
   let thumb: string | undefined;
   const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
   try {
-    // media time 0 = the file's first timestamp (what <video> and decodeAudioData use too)
-    duration = (await input.computeDuration()) - Math.max(0, await input.getFirstTimestamp());
+    // source time 0 = the file's first timestamp
+    origin = Math.max(0, await input.getFirstTimestamp());
+    duration = (await input.computeDuration()) - origin;
     const vt = kind === 'video' ? await input.getPrimaryVideoTrack() : null;
     const at = await input.getPrimaryAudioTrack();
     hasAudio = !!at;
@@ -72,7 +74,7 @@ export async function probeFile(file: File, opts: { id?: string; sourceUrl?: str
         if (await vt.canDecode()) {
           const first = await vt.getFirstTimestamp();
           const sink = new CanvasSink(vt, { width: 160, height: 90, fit: 'contain' });
-          const w = await sink.getCanvas(first + Math.min(1, duration / 3));
+          const w = await sink.getCanvas(Math.max(first, origin) + Math.min(1, duration / 3));
           if (w) thumb = await canvasToDataUrl(w.canvas);
         }
       } catch {
@@ -103,6 +105,7 @@ export async function probeFile(file: File, opts: { id?: string; sourceUrl?: str
     name: file.name,
     kind,
     duration: Math.round(duration * 1000) / 1000,
+    origin: Math.round(origin * 1e6) / 1e6,
     width,
     height,
     hasAudio,

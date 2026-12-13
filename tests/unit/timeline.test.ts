@@ -148,3 +148,15 @@ describe('preview order and snapping', () => {
     expect(snapMove(3, 5, [10], 0.5)).toBe(3);
   });
 });
+
+describe('timeline length rounding', () => {
+  it('ignores tiny overhangs such as audio padding', () => {
+    const m = vid('m', 10.021);
+    let d: Doc = { clips: [], length: 10, range: null };
+    d = addClip(d, m).doc;
+    d = addClip(d, m).doc;
+    expect(timelineLength(d)).toBe(21 - 1); // 20.04 s of content -> 0:20, not 0:21
+    d = addClip(d, vid('x', 0.5)).doc;
+    expect(timelineLength(d)).toBe(21);
+  });
+});

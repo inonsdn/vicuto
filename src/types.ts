@@ -7,6 +7,11 @@ export interface MediaItem {
   kind: MediaKind;
   /** Seconds. */
   duration: number;
+  /**
+   * The file's first timestamp in seconds (0 for most files; phones, cameras and cut files can start later).
+   * Source time t of a clip is at origin + t inside the file.
+   */
+  origin?: number;
   width?: number;
   height?: number;
   hasAudio: boolean;

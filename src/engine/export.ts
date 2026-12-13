@@ -125,7 +125,7 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
     try {
       const track = await input.getPrimaryVideoTrack();
       if (!track || !(await track.canDecode())) throw new Error(`Cannot read the video in ${mediaById.get(c.mediaId)?.name ?? 'a clip'}.`);
-      const origin = Math.max(0, await input.getFirstTimestamp());
+      const origin = mediaById.get(c.mediaId)?.origin ?? Math.max(0, await input.getFirstTimestamp());
       const [lo, hi] = frameRange.get(c.id)!;
       const times: number[] = [];
       for (let i = lo; i <= hi; i++) if (inRange(c, i)) times.push(origin + c.in + (o.from + i / o.fps - c.start));
