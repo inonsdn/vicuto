@@ -271,6 +271,29 @@ export function Timeline(p: Props) {
     if (scrub.current) p.onSeek(Math.min(length, Math.max(0, xToT(e.clientX, e.currentTarget))));
   }
 
+  // ---- dragging the playhead itself ----
+  const nearPlayhead = (e: React.PointerEvent) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return Math.abs(e.clientX - r.left - playhead * pps) <= 6;
+  };
+  function onPlayheadDown(e: React.PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const inner = innerRef.current;
+    if (!inner) return;
+    const at = (x: number) => Math.min(length, Math.max(0, (x - inner.getBoundingClientRect().left - HEAD) / pps));
+    const move = (ev: PointerEvent) => p.onSeek(at(ev.clientX));
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  }
+
   // ---- export range strip ----
   function onRangeDown(e: React.PointerEvent) {
     if (e.button !== 0) return;
@@ -405,11 +428,16 @@ export function Timeline(p: Props) {
               className="rangestrip"
               style={{ width: laneW }}
               onPointerDown={onRangeDown}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                rangeDrag.current = null;
+                if (range) p.onClearRange();
+              }}
               onPointerMove={onRangeMove}
               onPointerUp={onRangeUp}
               onPointerCancel={onRangeUp}
               data-testid="range-strip"
-              title="Drag to choose the part to export"
+              title="Drag to choose the part to export. Right-click to clear it."
             >
               {range && (
                 <span className="rangebox tc" style={{ left: range.a * pps, width: Math.max(4, (range.b - range.a) * pps) }}>
@@ -470,8 +498,15 @@ export function Timeline(p: Props) {
                   data-testid={`lane-${tr.id}`}
                   style={{ width: laneW, height: h, background: video ? '#14171B' : tr.kind === 'text' ? '#16141B' : '#121519' }}
                   onPointerDown={(e) => {
+                    // grabbing the playhead line on an empty part of a track drags it
+                    if (e.target === e.currentTarget && nearPlayhead(e)) return onPlayheadDown(e);
                     if (p.tool === 'range') return onCutDown(e, tr.id);
                     if (e.target === e.currentTarget) p.onSelect(null);
+                  }}
+                  onPointerMove={(e) => {
+                    const el = e.currentTarget as HTMLElement;
+                    const want = e.target === e.currentTarget && nearPlayhead(e) ? 'ew-resize' : '';
+                    if (el.style.cursor !== want) el.style.cursor = want;
                   }}
                   onDragOver={(e) => {
                     const m = dragState.media;
@@ -524,7 +559,7 @@ export function Timeline(p: Props) {
       </div>
       <p className="shortcuts">
         <kbd>Space</kbd> play · <kbd>S</kbd> split · <kbd>Del</kbd> remove · <kbd>R</kbd> range tool (drag to pick a part, then <kbd>Del</kbd>) · <kbd>A</kbd> select tool · <kbd>T</kbd> add text · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy and paste a clip at the playhead ·{' '}
-        <kbd>I</kbd>/<kbd>O</kbd> set range · <kbd>Shift</kbd>+scroll move sideways · <kbd>Ctrl</kbd>+scroll zoom · drag clip edges to trim or extend
+        <kbd>I</kbd>/<kbd>O</kbd> set range (right-click the range to clear it) · drag the red playhead to scrub · <kbd>Shift</kbd>+scroll move sideways · <kbd>Ctrl</kbd>+scroll zoom · drag clip edges to trim or extend
       </p>
     </section>
   );

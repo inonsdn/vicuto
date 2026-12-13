@@ -11,6 +11,9 @@ const gen = (f: string) => path.join(tmp, f);
 test.beforeAll(() => {
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red:s=320x180:r=30:d=4',
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', gen('red.mp4')]);
+  // slow to seek: 1080p, one keyframe every 10 s
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:r=30:d=10',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '300', '-pix_fmt', 'yuv420p', gen('longgop.mp4')]);
 });
 
 /** RGB of the preview canvas at (x, y) in its 1280×720 pixels. */
@@ -305,5 +308,62 @@ test('text: add, type, style, place, animate; preview and export show it', async
   expect(greens(2.5)).toBeGreaterThan(20);
   expect(greens(0.5)).toBe(0); // still off to the right
   expect(red(filePx(file, 0.5, 640, 360))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('right-click clears the export range; the playhead can be dragged and the preview never goes black while scrubbing', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.getByTestId('import-file').setInputFiles([gen('longgop.mp4')]);
+  await expect(page.getByTestId('bin-item')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Add longgop.mp4 to timeline' }).click(); // 0..10 s of video
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Zoom in' }).click(); // 300%: 42 px/s
+
+  // export range by keys, then right-click the strip to clear it
+  await page.getByTestId('ruler').click({ position: { x: 42, y: 10 } });
+  await page.keyboard.press('i');
+  await page.getByTestId('ruler').click({ position: { x: 168, y: 10 } });
+  await page.keyboard.press('o');
+  await expect(page.getByTestId('range-label')).toHaveText('0:01.0 – 0:04.0');
+  await page.getByTestId('range-strip').click({ button: 'right', position: { x: 100, y: 10 } });
+  await expect(page.getByTestId('range-label')).toHaveText('Whole timeline');
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('range-label')).toHaveText('0:01.0 – 0:04.0');
+
+  // drag the playhead line (over the lanes) from 4 s to about 9 s
+  await expect.poll(() => page.getByTestId('preview-canvas').evaluate((c: HTMLCanvasElement) => [...c.getContext('2d')!.getImageData(640, 200, 1, 1).data].slice(0, 3).some((v) => v > 40))).toBe(true);
+  const snap = () => page.getByTestId('preview-canvas').evaluate((c: HTMLCanvasElement) => {
+    const d = c.getContext('2d')!.getImageData(0, 0, 1280, 720).data;
+    let h = 0;
+    for (let k = 0; k < d.length; k += 4 * 101) h = (h * 31 + d[k] + d[k + 1] * 7 + d[k + 2] * 13) >>> 0;
+    return h;
+  });
+  const before = await snap();
+  const ph = (await page.getByTestId('playhead').boundingBox())!;
+  const lane = (await page.getByTestId('lane-V2').boundingBox())!; // an empty part of a track
+  const y = lane.y + 20;
+  await page.mouse.move(ph.x + 1, y);
+  await page.mouse.down();
+  let black = 0;
+  for (let i = 1; i <= 20; i++) {
+    await page.mouse.move(ph.x + 1 + i * 10.5, y);
+    await page.waitForTimeout(16);
+    const lit = await page.getByTestId('preview-canvas').evaluate((c: HTMLCanvasElement) => {
+      const d = c.getContext('2d')!.getImageData(0, 0, 1280, 720).data;
+      let n = 0;
+      for (let k = 0; k < d.length; k += 4 * 997) if (d[k] + d[k + 1] + d[k + 2] > 60) n++;
+      return n;
+    });
+    if (lit === 0) black++;
+  }
+  await page.mouse.up();
+  expect(black).toBe(0);
+  // and it shows the new position once the seek lands
+  await expect.poll(snap, { timeout: 10_000 }).not.toBe(before);
+  const v = Number(await page.getByTestId('ruler').getAttribute('aria-valuenow'));
+  expect(v).toBeGreaterThan(8.5);
+  expect(v).toBeLessThan(9.5);
+  // the clip under the playhead was not moved by the drag
+  await expect(page.getByRole('button', { name: 'longgop.mp4, 0:00.0 to 0:10.0' })).toBeVisible();
   expect(errors).toEqual([]);
 });
