@@ -19,6 +19,8 @@ export interface MediaItem {
   meta: string;
   /** File size in bytes, used to relink files after a reload. */
   size: number;
+  /** MIME type of the file. */
+  mime?: string;
   /** Set when the audio came from "Import audio from URL", so it can be fetched again after a reload. */
   sourceUrl?: string;
   /** False after a reload until the user picks the file again. */

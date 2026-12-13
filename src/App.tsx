@@ -22,6 +22,7 @@ import { ensureAudio, guessKind, probeFile } from './lib/media';
 import { mediaStore } from './lib/mediaStore';
 import { importAudioFromUrl } from './lib/urlAudio';
 import { loadProject, saveProject } from './lib/storage';
+import { fileStore } from './lib/fileStore';
 import { fmtTC } from './lib/time';
 import { PreviewEngine } from './engine/preview';
 import { SourceBin } from './components/SourceBin';
@@ -31,8 +32,10 @@ import { AudioUrlDialog } from './components/AudioUrlDialog';
 import { ExportDialog } from './components/ExportDialog';
 import { IBack, IDownload, IFwd, ILogo, IPause, IPlay, IRedo, IToStart, IUndo, IWarn } from './components/Icons';
 
-const ZOOMS = [2, 4, 7, 10, 14, 21, 28, 42, 56, 84, 112, 168, 224];
+/** Zoom levels in percent; 100 % = 14 px per second. */
+const ZOOM_PCT = [1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600];
 const BASE_ZOOM = 14;
+const ZOOMS = ZOOM_PCT.map((p) => (p / 100) * BASE_ZOOM);
 const EMPTY: Doc = { clips: [], length: 60, range: null };
 
 interface Toast {
@@ -42,6 +45,7 @@ interface Toast {
 }
 
 const saved = loadProject();
+let restoreStarted = false;
 
 export default function App() {
   const [hist, dispatch] = useReducer(historyReducer, { doc: saved?.doc ?? EMPTY, past: [], future: [] });
@@ -54,7 +58,7 @@ export default function App() {
   const [zoomI, setZoomI] = useState(ZOOMS.indexOf(BASE_ZOOM));
   const [snapOn, setSnapOn] = useState(true);
   const [dialog, setDialog] = useState<'audio' | 'export' | null>(null);
-  const [busy, setBusy] = useState(0);
+  const [busy, setBusy] = useState(saved?.media.length ?? 0); // files being restored count as busy
   const [highlight, setHighlight] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [saveOk, setSaveOk] = useState(true);
@@ -122,22 +126,54 @@ export default function App() {
     return () => clearTimeout(id);
   }, [name, doc, media]);
 
-  // after a reload, fetch URL audio again; other files must be picked again
-  useEffect(() => {
-    const again = (saved?.media ?? []).filter((m) => m.sourceUrl);
-    for (const m of again) {
+  /** Keeps a file in browser storage so it is still there after a reload. */
+  const keepFile = useCallback(
+    (item: MediaItem, file: File) => {
+      fileStore.save(item.id, file).catch(() =>
+        toast(`Not enough browser storage to keep ${item.name} after a reload. Free some space or use smaller files.`, true),
+      );
+    },
+    [toast],
+  );
+
+  const redownload = (m: MediaItem) =>
       importAudioFromUrl(m.sourceUrl!, () => {})
         .then((file) => probeFile(file, { id: m.id, sourceUrl: m.sourceUrl, meta: m.meta }))
         .then(({ item }) => {
-          setMedia((ms) => ms.map((x) => (x.id === m.id ? { ...item, name: m.name } : x)));
-          ensureAudio(item);
+          const it = { ...item, name: m.name };
+          setMedia((ms) => ms.map((x) => (x.id === m.id ? it : x)));
+          ensureAudio(it);
+          keepFile(it, mediaStore.get(it.id)!.file);
         })
         .catch(() => {
           setMedia((ms) => ms.map((x) => (x.id === m.id ? { ...x, sourceUrl: undefined } : x)));
           toast(`Could not download ${m.name} again. Use Find file to pick it.`, true);
         });
-    }
-  }, [toast]);
+
+  // after a reload: load files back from browser storage; fetch URL audio again if it isn't stored
+  useEffect(() => {
+    if (restoreStarted) return;
+    restoreStarted = true;
+    const list = saved?.media ?? [];
+    fileStore.prune(new Set(list.map((m) => m.id)));
+    if (!list.length) return;
+    const restore = async (m: MediaItem) => {
+      try {
+        const f = await fileStore.load(m.id, m.name, m.mime ?? '');
+        if (f) {
+          const { item } = await probeFile(f, { id: m.id, sourceUrl: m.sourceUrl, meta: m.meta });
+          setMedia((ms) => ms.map((x) => (x.id === m.id ? item : x)));
+          ensureAudio(item);
+          return;
+        }
+      } catch {
+        /* fall through */
+      }
+      if (m.sourceUrl) await redownload(m);
+    };
+    Promise.all(list.map((m) => restore(m).finally(() => setBusy((b) => b - 1))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ---- import ----
   const importFiles = useCallback(
@@ -153,6 +189,7 @@ export default function App() {
           // a file that matches a missing item (same name and size) relinks it
           const missing = media.find((m) => !m.available && m.name === f.name && m.size === f.size);
           const { item } = await probeFile(f, missing ? { id: missing.id } : {});
+          keepFile(item, f);
           if (missing) setMedia((ms) => ms.map((x) => (x.id === missing.id ? item : x)));
           else setMedia((ms) => [...ms, item]);
           added.push(item);
@@ -166,13 +203,14 @@ export default function App() {
       }
       return added;
     },
-    [media, toast],
+    [media, toast, keepFile],
   );
 
   const relink = useCallback(
     async (m: MediaItem, f: File) => {
       try {
         const { item } = await probeFile(f, { id: m.id });
+        if (item.kind === m.kind) keepFile(item, f);
         if (item.kind !== m.kind) {
           mediaStore.delete(m.id);
           toast(`${f.name} is ${item.kind === 'video' ? 'a video' : 'audio'}, but ${m.name} was ${m.kind === 'video' ? 'a video' : 'audio'}.`, true);
@@ -189,7 +227,7 @@ export default function App() {
         toast((e as Error).message, true);
       }
     },
-    [toast, doc, commit],
+    [toast, doc, commit, keepFile],
   );
 
   const addToTimeline = useCallback(
@@ -342,7 +380,7 @@ export default function App() {
   const sounding = clipsAt(doc.clips, playhead)
     .filter((c) => !c.muted && mediaMap.get(c.mediaId)?.hasAudio && mediaMap.get(c.mediaId)?.available)
     .map((c) => mediaMap.get(c.mediaId)!.name);
-  const missingCount = media.filter((m) => !m.available && !m.sourceUrl).length;
+  const missingCount = busy > 0 ? 0 : media.filter((m) => !m.available && !m.sourceUrl).length;
 
   return (
     <div className="app">
@@ -397,6 +435,11 @@ export default function App() {
           onAdd={(m) => addToTimeline(m)}
           onOpenUrl={() => setDialog('audio')}
           onRelink={relink}
+          onRemove={(m) => {
+            setMedia((ms) => ms.filter((x) => x.id !== m.id));
+            mediaStore.delete(m.id);
+            fileStore.remove(m.id);
+          }}
         />
 
         <section aria-label="Preview" className="preview">
@@ -463,7 +506,7 @@ export default function App() {
         selected={selected}
         playhead={playhead}
         pps={pps}
-        zoomLabel={`${Math.round((pps / BASE_ZOOM) * 100)}%`}
+        zoomLabel={`${ZOOM_PCT[zoomI]}%`}
         snapOn={snapOn}
         onSelect={setSelected}
         onLive={live}
@@ -491,6 +534,7 @@ export default function App() {
           onClose={() => setDialog(null)}
           onImported={async (file, url) => {
             const { item } = await probeFile(file, { sourceUrl: url, meta: 'WAV · from URL' });
+            keepFile(item, file);
             setMedia((ms) => [...ms, item]);
             setHighlight(item.id);
             ensureAudio(item);

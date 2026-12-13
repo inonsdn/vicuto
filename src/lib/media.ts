@@ -111,6 +111,7 @@ export async function probeFile(file: File, opts: { id?: string; sourceUrl?: str
     hasAudio,
     meta: opts.meta ?? (kind === 'video' && width && height ? `${width}×${height}` : `${ext} · ${fmtSize(file.size)}`),
     size: file.size,
+    mime: file.type,
     sourceUrl: opts.sourceUrl,
     available: true,
   };

@@ -4,6 +4,14 @@ import path from 'node:path';
 
 const fx = (f: string) => path.join(import.meta.dirname, 'fixtures', f);
 
+async function clearStoredFiles(page: Page) {
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry('cutline-media', { recursive: true }).catch(() => {});
+    indexedDB.deleteDatabase('cutline-media');
+  });
+}
+
 async function importAll(page: Page) {
   await page.getByTestId('import-file').setInputFiles([fx('clip.mp4'), fx('silent.mp4'), fx('tone.mp3')]);
   await expect(page.getByTestId('bin-item')).toHaveCount(3);
@@ -52,7 +60,7 @@ test('import, add clips many times, split, trim, volume, length and range', asyn
   await expect(page.getByTestId('lane-V1').getByText('−6 dB')).toBeVisible();
 
   // remove and undo
-  await page.getByRole('button', { name: 'Remove' }).click();
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(page.getByTestId('lane-V1').getByTestId('clip')).toHaveCount(2);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(page.getByTestId('lane-V1').getByTestId('clip')).toHaveCount(3);
@@ -160,10 +168,31 @@ test('export the selected range to MP4', async ({ page }) => {
   expect(Number(probe.format.duration)).toBeLessThan(1.6);
 });
 
-test('project survives a reload; files are flagged to re-import', async ({ page }) => {
+test('project and its files survive a reload', async ({ page }) => {
   await importAll(page);
   await page.getByRole('button', { name: 'Add clip.mp4 to timeline' }).click();
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(800);
+  await page.reload();
+  await expect(page.getByTestId('lane-V1').getByTestId('clip')).toHaveCount(1);
+  await expect(page.getByTestId('bin-item')).toHaveCount(3);
+  await expect(page.getByRole('button', { name: 'Add clip.mp4 to timeline' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add tone.mp3 to timeline' })).toBeVisible();
+  await expect(page.getByText(/need(s)? re-importing/)).toHaveCount(0);
+  await expect(page.getByTestId('lane-V1').getByTestId('clip')).not.toHaveAttribute('aria-label', /missing/);
+  // removing an unused file from the bin also removes it from browser storage
+  await page.getByRole('button', { name: 'Remove silent.mp4 from the source bin' }).click();
+  await expect(page.getByTestId('bin-item')).toHaveCount(2);
+  await page.waitForTimeout(800);
+  await page.reload();
+  await expect(page.getByTestId('bin-item')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Add clip.mp4 to timeline' })).toBeVisible();
+});
+
+test('files that are no longer in browser storage are flagged and can be re-imported', async ({ page }) => {
+  await importAll(page);
+  await page.getByRole('button', { name: 'Add clip.mp4 to timeline' }).click();
+  await page.waitForTimeout(800);
+  await clearStoredFiles(page);
   await page.reload();
   await expect(page.getByTestId('lane-V1').getByTestId('clip')).toHaveCount(1);
   await expect(page.getByText(/3 files need re-importing/)).toBeVisible();
