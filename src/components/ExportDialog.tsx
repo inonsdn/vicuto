@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Clip, MediaItem, Range } from '../types';
 import { estimateMB, RES, type Quality, type Res } from '../engine/exportOptions';
 import { fmtPrecise } from '../lib/time';
+import { contentEnd } from '../lib/timeline';
 import { Dialog } from './Dialog';
 import { ICheck, IDownload } from './Icons';
 
@@ -50,7 +51,7 @@ export function ExportDialog({ clips, media, length, range, projectName, onClose
   useEffect(() => () => void (out && URL.revokeObjectURL(out.url)), [out]);
 
   const from = scope === 'range' && range ? range.a : 0;
-  const to = scope === 'range' && range ? range.b : length;
+  const to = scope === 'range' && range ? range.b : Math.max(length, contentEnd(clips));
   const span = to - from;
   const missing = media.filter((m) => !m.available && clips.some((c) => c.mediaId === m.id));
 

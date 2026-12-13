@@ -17,8 +17,13 @@ export function contentEnd(clips: Clip[]): number {
 }
 
 /** Real length of the timeline: never shorter than its content. */
+/** Content end rounded up to whole seconds, ignoring overhangs under 0.1 s (e.g. audio padding). */
+export function roundedEnd(clips: Clip[]): number {
+  return Math.ceil(contentEnd(clips) - 0.1);
+}
+
 export function timelineLength(doc: Doc): number {
-  return Math.max(doc.length, Math.ceil(contentEnd(doc.clips) - 1e-6), MIN_TIMELINE);
+  return Math.max(doc.length, roundedEnd(doc.clips), MIN_TIMELINE);
 }
 
 /** Grows the stored length when clips run past it (auto-grow). */
@@ -28,7 +33,7 @@ export function normalize(doc: Doc): Doc {
 }
 
 export function setLength(doc: Doc, length: number): Doc {
-  const min = Math.max(MIN_TIMELINE, Math.ceil(contentEnd(doc.clips) - 1e-6));
+  const min = Math.max(MIN_TIMELINE, roundedEnd(doc.clips));
   const next = Math.max(min, Math.round(length));
   let range = doc.range;
   if (range && range.a >= next) range = null;

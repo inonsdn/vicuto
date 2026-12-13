@@ -243,7 +243,8 @@ export class PreviewEngine {
       if (c.start > t && c.start - t < 1.5) {
         soon.add(c.id);
         const el = this.videoFor(c);
-        if (el && !el.seeking && Math.abs(el.currentTime - c.in) > 0.05) el.currentTime = c.in;
+        const at = this.origin(c) + c.in;
+        if (el && !el.seeking && Math.abs(el.currentTime - at) > 0.05) el.currentTime = at;
       }
     }
     for (const [id, el] of this.videos) {
@@ -267,9 +268,13 @@ export class PreviewEngine {
     }
   }
 
+  private origin(c: Clip) {
+    return this.media.get(c.mediaId)?.origin ?? 0;
+  }
+
   private sync(c: Clip, el: HTMLVideoElement, t: number) {
     {
-      const target = c.in + (t - c.start);
+      const target = this.origin(c) + c.in + (t - c.start);
       if (this.playing) {
         if (el.paused) {
           if (Math.abs(el.currentTime - target) > 0.05) el.currentTime = target;

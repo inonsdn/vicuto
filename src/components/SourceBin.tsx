@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { MediaItem } from '../types';
 import { mediaStore } from '../lib/mediaStore';
 import { fmtShort } from '../lib/time';
-import { ILink, IPlus, IUpload } from './Icons';
+import { IDownload, ILink, IPlus, IUpload } from './Icons';
 import { DRAG_MIME, dragState } from './dragState';
 
 
@@ -135,6 +135,11 @@ export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpe
                     </span>
                   ) : null}
                 </span>
+                {m.available && m.sourceUrl && rt && (
+                  <a className="btn icon s34" href={rt.url} download={m.name} aria-label={`Download ${m.name}`} title="Download the WAV file" draggable={false}>
+                    <IDownload />
+                  </a>
+                )}
                 {m.available ? (
                   <button className="btn icon s34" onClick={() => onAdd(m)} aria-label={`Add ${m.name} to timeline`} title="Add to timeline">
                     <IPlus />

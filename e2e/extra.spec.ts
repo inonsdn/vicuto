@@ -372,20 +372,10 @@ test('export can be cancelled and the dialog goes back to the form', async ({ pa
 
 // ---------- URL import ----------
 async function wavBytesFromPage(page: Page, name: string): Promise<Buffer> {
-  // read the File the app stored for the item, through the same module instance the app uses
-  const b64 = await page.evaluate(async (n) => {
-    const raw = localStorage.getItem('cutline.project.v1');
-    const media = (JSON.parse(raw!).media as { id: string; name: string }[]).filter((m) => m.name === n);
-    const { mediaStore } = await import(/* @vite-ignore */ '/src/lib/mediaStore.ts');
-    const f: File = mediaStore.get(media[0].id).file;
-    const bytes = new Uint8Array(await f.arrayBuffer());
-    let s = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return { b64: btoa(s), type: f.type, fname: f.name };
-  }, name);
-  expect(b64.type).toBe('audio/wav');
-  expect(b64.fname).toBe(name);
-  return Buffer.from(b64.b64, 'base64');
+  // the bin offers the converted WAV as a download
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: `Download ${name}` }).first().click()]);
+  expect(dl.suggestedFilename()).toBe(name);
+  return fs.readFileSync((await dl.path())!);
 }
 
 function wavHeader(buf: Buffer) {
