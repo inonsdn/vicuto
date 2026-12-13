@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import type { Clip, Doc, MediaItem } from '../types';
-import { clipsAt, updateClip } from '../lib/timeline';
+import { clipsAt, updateClip, updateText } from '../lib/timeline';
+import { textBox, textOf } from '../engine/text';
 import { hitClip, isDefaultTf, layout, tfOf } from '../engine/compose';
 
 const W = 1280;
@@ -21,9 +22,12 @@ const dims = (m: MediaItem | undefined) => [m?.width || 16, m?.height || 9] as c
 /** Box around the selected video clip in the preview; drag a picture to move it (like Final Cut's on-screen transform). */
 export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLive, onCommit }: Props) {
   const ref = useRef<SVGSVGElement>(null);
-  const visible = clipsAt(doc.clips.filter((c) => c.track[0] === 'V'), playhead);
-  // top first: V2 above V1
-  visible.sort((a, b) => (a.track === 'V2' ? -1 : 1) - (b.track === 'V2' ? -1 : 1));
+  // top first: Text 2, Text 1, Video 2, Video 1
+  const ORDER = ['T2', 'T1', 'V2', 'V1'];
+  const visible = clipsAt(
+    doc.clips.filter((c) => c.track[0] === 'V' || c.track[0] === 'T'),
+    playhead,
+  ).sort((a, b) => ORDER.indexOf(a.track) - ORDER.indexOf(b.track));
   const sel = visible.find((c) => c.id === selected) ?? null;
 
   const toFrame = (e: React.PointerEvent | PointerEvent) => {
@@ -35,6 +39,10 @@ export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLiv
     if (e.button !== 0) return;
     const p = toFrame(e);
     const hit = (c: Clip) => {
+      if (c.text) {
+        const b = textBox(textOf(c.text), W, H);
+        return Math.abs(p.x - b.cx) <= b.w / 2 && Math.abs(p.y - b.cy) <= b.h / 2;
+      }
       const [sw, sh] = dims(media.get(c.mediaId));
       return hitClip(p.x, p.y, sw, sh, W, H, c.tf);
     };
@@ -45,7 +53,7 @@ export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLiv
     (document.activeElement as HTMLElement | null)?.blur?.();
     if (target.id !== selected) onSelect(target.id);
     const base = doc;
-    const t0 = tfOf(target.tf);
+    const t0 = target.text ? { ...tfOf(undefined), x: textOf(target.text).x, y: textOf(target.text).y } : tfOf(target.tf);
     const x0 = e.clientX;
     const y0 = e.clientY;
     let last = base;
@@ -57,7 +65,7 @@ export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLiv
       if (Math.abs(x) < 0.008) x = 0;
       if (Math.abs(y) < 0.008) y = 0;
       const tf = { ...t0, x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
-      last = updateClip(base, target.id, { tf: isDefaultTf(tf) ? undefined : tf });
+      last = target.text ? updateText(base, target.id, { x: tf.x, y: tf.y }) : updateClip(base, target.id, { tf: isDefaultTf(tf) ? undefined : tf });
       onLive(last);
     };
     const up = () => {
@@ -72,7 +80,11 @@ export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLiv
   }
 
   let box: string | null = null;
-  if (sel) {
+  if (sel?.text) {
+    const b = textBox(textOf(sel.text), W, H);
+    const [x0, y0, x1, y1] = [b.cx - b.w / 2, b.cy - b.h / 2, b.cx + b.w / 2, b.cy + b.h / 2];
+    box = `${x0},${y0} ${x1},${y0} ${x1},${y1} ${x0},${y1}`;
+  } else if (sel) {
     const [sw, sh] = dims(media.get(sel.mediaId));
     const t = tfOf(sel.tf);
     const L = layout(sw, sh, W, H, t);

@@ -1,5 +1,5 @@
-import type { Clip, Doc, MediaItem, Range, TrackId } from '../types';
-import { trackKind } from '../types';
+import type { Clip, Doc, MediaItem, Range, TextStyle, TrackId } from '../types';
+import { DEFAULT_TEXT, trackKind } from '../types';
 
 export const MIN_CLIP = 0.1;
 export const MIN_TIMELINE = 10;
@@ -285,4 +285,37 @@ export function tracksBetween(t1: TrackId, t2: TrackId, order: readonly TrackId[
   const i = order.indexOf(t1);
   const j = order.indexOf(t2);
   return order.slice(Math.min(i, j), Math.max(i, j) + 1);
+}
+
+/** Text clips have no source file; their "source" starts far in so they can be extended to the left too. */
+export const TEXT_IN = 3600;
+export const TEXT_LEN = 5;
+export const isText = (c: Clip) => c.track[0] === 'T';
+
+/** Adds a text clip at `at` on Text 1 (or Text 2 if Text 1 is busy there). */
+export function addText(doc: Doc, at: number, style?: Partial<TextStyle>): { doc: Doc; id: string } {
+  const start = Math.max(0, at);
+  const free = (t: TrackId) => trackClips(doc.clips, t).every((o) => clipEnd(o) <= start + 1e-9 || o.start >= start + TEXT_LEN - 1e-9);
+  const track: TrackId = free('T1') ? 'T1' : free('T2') ? 'T2' : 'T1';
+  const clip: Clip = {
+    id: uid('c'),
+    mediaId: '',
+    track,
+    start: 0,
+    in: TEXT_IN,
+    out: TEXT_IN + TEXT_LEN,
+    volumeDb: 0,
+    muted: false,
+    text: { ...DEFAULT_TEXT, ...style },
+  };
+  clip.start = freeSlot(doc.clips, track, TEXT_LEN, start);
+  return { doc: normalize({ ...doc, clips: [...doc.clips, clip] }), id: clip.id };
+}
+
+export function updateText(doc: Doc, id: string, patch: Partial<TextStyle>): Doc {
+  const c = doc.clips.find((x) => x.id === id);
+  if (!c || !c.text) return doc;
+  const text = { ...c.text, ...patch };
+  if ((Object.keys(patch) as (keyof TextStyle)[]).every((k) => c.text![k] === text[k])) return doc;
+  return replace(doc, { ...c, text });
 }

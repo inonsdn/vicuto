@@ -1,5 +1,6 @@
 export type MediaKind = 'video' | 'audio';
-export type TrackId = 'V2' | 'V1' | 'A1' | 'A2';
+export type TrackId = 'T2' | 'T1' | 'V2' | 'V1' | 'A1' | 'A2';
+export type TrackKind = MediaKind | 'text';
 
 export interface MediaItem {
   id: string;
@@ -42,7 +43,74 @@ export interface Clip {
   muted: boolean;
   /** Size, position, crop and opacity of a video clip (missing = defaults). */
   tf?: Transform;
+  /** Set on text clips (tracks T1/T2); their mediaId is ''. */
+  text?: TextStyle;
 }
+
+export type TextAnim = 'none' | 'fade' | 'slide-up' | 'slide-down' | 'slide-left' | 'slide-right' | 'zoom' | 'pop' | 'typewriter' | 'blur';
+export type TextMotion = 'none' | 'float' | 'pulse' | 'shake' | 'scroll-up' | 'ticker' | 'spin' | 'wave';
+
+export interface TextStyle {
+  content: string;
+  font: string;
+  /** Size in pixels of a 1080p frame. */
+  size: number;
+  color: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  align: 'left' | 'center' | 'right';
+  /** Letter spacing in px at 1080p. */
+  spacing: number;
+  outline: boolean;
+  outlineColor: string;
+  /** px at 1080p */
+  outlineWidth: number;
+  shadow: boolean;
+  box: boolean;
+  boxColor: string;
+  /** 0..1 */
+  boxOpacity: number;
+  /** Centre offset as a fraction of the frame (0 = centred). */
+  x: number;
+  y: number;
+  /** 0..1 */
+  opacity: number;
+  animIn: TextAnim;
+  animOut: TextAnim;
+  /** Seconds each in / out animation takes. */
+  animDur: number;
+  motion: TextMotion;
+  /** Motion speed, 0.25..4 (1 = normal). */
+  speed: number;
+}
+
+export const DEFAULT_TEXT: TextStyle = {
+  content: 'Title',
+  font: 'Inter',
+  size: 96,
+  color: '#FFFFFF',
+  bold: true,
+  italic: false,
+  underline: false,
+  align: 'center',
+  spacing: 0,
+  outline: false,
+  outlineColor: '#000000',
+  outlineWidth: 6,
+  shadow: true,
+  box: false,
+  boxColor: '#000000',
+  boxOpacity: 0.6,
+  x: 0,
+  y: 0,
+  opacity: 1,
+  animIn: 'fade',
+  animOut: 'fade',
+  animDur: 0.5,
+  motion: 'none',
+  speed: 1,
+};
 
 /** Like Final Cut's Transform / Crop / Compositing. */
 export interface Transform {
@@ -77,11 +145,13 @@ export interface Doc {
   range: Range | null;
 }
 
-export const TRACKS: { id: TrackId; name: string; kind: MediaKind }[] = [
+export const TRACKS: { id: TrackId; name: string; kind: TrackKind }[] = [
+  { id: 'T2', name: 'Text 2', kind: 'text' },
+  { id: 'T1', name: 'Text 1', kind: 'text' },
   { id: 'V2', name: 'Video 2', kind: 'video' },
   { id: 'V1', name: 'Video 1', kind: 'video' },
   { id: 'A1', name: 'Audio 1', kind: 'audio' },
   { id: 'A2', name: 'Audio 2', kind: 'audio' },
 ];
 
-export const trackKind = (t: TrackId): MediaKind => (t[0] === 'V' ? 'video' : 'audio');
+export const trackKind = (t: TrackId): TrackKind => (t[0] === 'V' ? 'video' : t[0] === 'T' ? 'text' : 'audio');
