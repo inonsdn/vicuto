@@ -195,14 +195,14 @@ export default function App() {
     async (files: File[]) => {
       const ok = files.filter((f) => guessKind(f));
       const bad = files.filter((f) => !guessKind(f));
-      if (bad.length) toast(`Skipped ${bad.map((f) => f.name).join(', ')}: not a video or audio file.`, true);
+      if (bad.length) toast(`Skipped ${bad.map((f) => f.name).join(', ')}: not a supported video, audio or image file.`, true);
       if (!ok.length) return [];
       setBusy((b) => b + ok.length);
       const added: MediaItem[] = [];
       for (const f of ok) {
         try {
           // a file that matches a missing item (same name and size) relinks it
-          const missing = media.find((m) => !m.available && m.name === f.name && m.size === f.size);
+          const missing = media.find((m) => !m.available && m.name === f.name && m.size === f.size && m.kind === guessKind(f));
           const { item } = await probeFile(f, missing ? { id: missing.id } : {});
           keepFile(item, f);
           if (missing) setMedia((ms) => ms.map((x) => (x.id === missing.id ? item : x)));
@@ -224,13 +224,13 @@ export default function App() {
   const relink = useCallback(
     async (m: MediaItem, f: File) => {
       try {
-        const { item } = await probeFile(f, { id: m.id });
-        if (item.kind === m.kind) keepFile(item, f);
-        if (item.kind !== m.kind) {
-          mediaStore.delete(m.id);
-          toast(`${f.name} is ${item.kind === 'video' ? 'a video' : 'audio'}, but ${m.name} was ${m.kind === 'video' ? 'a video' : 'audio'}.`, true);
+        const kind = guessKind(f);
+        if (kind && kind !== m.kind) {
+          toast(`${f.name} is ${kind}, but ${m.name} was a ${m.kind}.`, true);
           return;
         }
+        const { item } = await probeFile(f, { id: m.id });
+        keepFile(item, f);
         if (Math.abs(item.duration - m.duration) > 0.5) toast(`${f.name} has a different length than ${m.name}. Clips were fitted to the new file.`);
         setMedia((ms) => ms.map((x) => (x.id === m.id ? item : x)));
         if (item.duration < m.duration) {
@@ -459,7 +459,7 @@ export default function App() {
         </div>
         <input className="projname" value={name} onChange={(e) => setName(e.target.value)} aria-label="Project name" />
         {saveOk ? (
-          <span className="pill" title="The timeline is saved in this browser. Video and audio files are not uploaded anywhere.">
+          <span className="pill" title="The timeline is saved in this browser. Video, audio and image files are not uploaded anywhere.">
             Saved in this browser
           </span>
         ) : (

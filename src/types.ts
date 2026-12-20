@@ -1,6 +1,9 @@
-export type MediaKind = 'video' | 'audio';
+export type MediaKind = 'video' | 'audio' | 'image';
 export type TrackId = string;
-export type TrackKind = MediaKind | 'text';
+export type TrackKind = Exclude<MediaKind, 'image'> | 'text';
+
+/** Still images are visual media placed on ordinary video tracks. */
+export const mediaTrackKind = (kind: MediaKind): TrackKind => kind === 'image' ? 'video' : kind;
 
 export interface Track {
   id: TrackId;
@@ -19,7 +22,7 @@ export interface MediaItem {
   id: string;
   name: string;
   kind: MediaKind;
-  /** Seconds. */
+  /** Seconds, or the default insertion length for a timeless image. */
   duration: number;
   /**
    * The file's first timestamp in seconds (0 for most files; phones, cameras and cut files can start later).
@@ -56,6 +59,8 @@ export interface Clip {
   muted: boolean;
   /** Size, position, crop and opacity of a video clip (missing = defaults). */
   tf?: Transform;
+  /** A timeless image with virtual in/out points (not bounded by a media duration). */
+  still?: true;
   /** Set on text clips; their mediaId is ''. */
   text?: TextStyle;
 }

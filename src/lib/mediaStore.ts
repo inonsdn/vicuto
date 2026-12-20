@@ -6,6 +6,8 @@ export interface MediaRuntime {
   file: File;
   url: string;
   thumb?: string;
+  /** Decoded, immutable first frame of an imported still image. */
+  image?: ImageBitmap;
   audio?: AudioBuffer | null; // null = decoded, no sound
   peaks?: Float32Array; // max |sample| per 1/PEAKS_PER_SEC s
   audioPromise?: Promise<AudioBuffer | null>;
@@ -22,6 +24,7 @@ export const mediaStore = {
   set(id: string, rt: MediaRuntime) {
     const old = store.get(id);
     if (old && old.url !== rt.url) URL.revokeObjectURL(old.url);
+    if (old?.image !== rt.image) old?.image?.close();
     store.set(id, rt);
     this.bump();
   },
@@ -34,6 +37,7 @@ export const mediaStore = {
   delete(id: string) {
     const old = store.get(id);
     if (old) URL.revokeObjectURL(old.url);
+    old?.image?.close();
     store.delete(id);
     this.bump();
   },

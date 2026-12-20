@@ -1,26 +1,31 @@
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
-import type { MediaItem } from '../types';
+import type { MediaKind, MediaItem } from '../types';
 import { computePeaks, decodeAudio } from './audio';
 import { mediaStore } from './mediaStore';
-import { uid } from './timeline';
+import { STILL_LEN, uid } from './timeline';
 
 const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|weba)$/i;
 const VIDEO_EXT = /\.(mp4|m4v|mov|webm|mkv|avi|ogv)$/i;
+const IMAGE_EXT = /\.(png|jpe?g|webp|gif)$/i;
+const IMAGE_MIME = /^image\/(png|jpeg|jpg|webp|gif)$/i;
 
-export function guessKind(file: File): 'video' | 'audio' | null {
+export function guessKind(file: File): MediaKind | null {
+  if (IMAGE_MIME.test(file.type) || IMAGE_EXT.test(file.name)) return 'image';
   if (file.type.startsWith('video/') || VIDEO_EXT.test(file.name)) return 'video';
   if (file.type.startsWith('audio/') || AUDIO_EXT.test(file.name)) return 'audio';
   return null;
 }
 
-async function canvasToDataUrl(c: HTMLCanvasElement | OffscreenCanvas): Promise<string> {
+async function canvasToDataUrl(c: HTMLCanvasElement | OffscreenCanvas | ImageBitmap): Promise<string> {
   const out = document.createElement('canvas');
   out.width = 160;
   out.height = 90;
   const g = out.getContext('2d')!;
   g.fillStyle = '#000';
   g.fillRect(0, 0, 160, 90);
-  g.drawImage(c as CanvasImageSource, 0, 0, 160, 90);
+  const scale = Math.min(160 / c.width, 90 / c.height);
+  const w = c.width * scale, h = c.height * scale;
+  g.drawImage(c, (160 - w) / 2, (90 - h) / 2, w, h);
   return out.toDataURL('image/jpeg', 0.7);
 }
 
@@ -48,11 +53,33 @@ export interface ProbeResult {
   thumb?: string;
 }
 
+/** Snapshot a still once. createImageBitmap uses the default/first frame for animated images. */
+async function probeImage(file: File, opts: { id?: string; meta?: string }, url: string): Promise<ProbeResult> {
+  let image: ImageBitmap | undefined;
+  try {
+    image = await createImageBitmap(file);
+    const thumb = await canvasToDataUrl(image);
+    const item: MediaItem = {
+      id: opts.id ?? uid('m'), name: file.name, kind: 'image', duration: STILL_LEN,
+      width: image.width, height: image.height, hasAudio: false,
+      meta: opts.meta ?? `${image.width}×${image.height}`,
+      size: file.size, mime: file.type, available: true,
+    };
+    mediaStore.set(item.id, { file, url, thumb, image, audio: null });
+    return { item, thumb };
+  } catch {
+    image?.close();
+    URL.revokeObjectURL(url);
+    throw new Error(`${file.name}: could not decode this image.`);
+  }
+}
+
 /** Reads a file's length, size and sound, and makes a thumbnail. */
 export async function probeFile(file: File, opts: { id?: string; sourceUrl?: string; meta?: string } = {}): Promise<ProbeResult> {
   const kind = guessKind(file);
-  if (!kind) throw new Error(`${file.name}: not a video or audio file.`);
+  if (!kind) throw new Error(`${file.name}: not a supported video, audio or image file.`);
   const url = URL.createObjectURL(file);
+  if (kind === 'image') return probeImage(file, opts, url);
   let duration = 0;
   let origin = 0;
   let width: number | undefined;

@@ -105,7 +105,7 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
     return c.start <= t + 1e-9 && t < clipEnd(c) - 1e-9;
   };
   const visuals = visualClips(inScope, o.tracks);
-  const vclips = visuals.filter((c) => !c.text);
+  const vclips = visuals.filter((c) => !c.text && !c.still);
   await Promise.all(visuals.filter((c) => c.text).map((c) => loadFont(textOf(c.text))));
   // A frame reader (decoder) is opened when its clip's first frame comes up and closed after its last one,
   // so a clip used many times never holds many decoders at once.
@@ -177,6 +177,12 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
         if (!inRange(c, i)) continue;
         if (c.text) {
           drawText(g, c.text, t - c.start, clipEnd(c) - c.start, W, H);
+          continue;
+        }
+        if (c.still) {
+          const image = mediaStore.get(c.mediaId)?.image;
+          if (!image) throw new Error(`Cannot read the image ${mediaById.get(c.mediaId)?.name ?? 'file'}.`);
+          drawClip(g, image, image.width, image.height, W, H, c.tf);
           continue;
         }
         let r = readers.get(c.id);
