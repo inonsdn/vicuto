@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Clip, Doc, MediaItem, Track, TrackId, TrackKind } from '../types';
-import { MIN_CLIP, addTrack, getTrack, isLocked, removeTrack, reorderTrack, updateTrack, clipEnd, clipLen, makeRange, moveClip, snap, snapMove, snapPoints, trimEnd, trimStart, tracksBetween, updateClip, type Cut } from '../lib/timeline';
+import { MIN_CLIP, addTrack, getTrack, isLocked, removeTrack, reorderTrack, updateTrack, clipEnd, clipLen, makeRange, moveClip, snap, snapMove, snapPoints, trimEnd, trimStart, tracksBetween, type Cut } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToFrac, dbToGain, fmtDb, fmtPrecise, fmtShort, fracToDb } from '../lib/time';
 import { dragState } from './dragState';
 import { IMagnet, IRange, ISelect, ISplit, ITrash } from './Icons';
 import { Waveform } from './Waveform';
+import { clipVolumeDbAt, fadeLength, removeVolumeKey, setAudioFade, setClipVolumeAt, setVolumeKey, visibleVolumeKeys, volumeKeyTimelineTime } from '../lib/audioEnvelope';
 
 const HEAD = 178;
 const TRACK_H: Record<'video' | 'audio' | 'text', number> = { video: 100, audio: 64, text: 44 };
@@ -42,7 +43,7 @@ interface Props {
   onCut: (c: Cut | null) => void;
 }
 
-type DragMode = 'move' | 'l' | 'r' | 'vol';
+type DragMode = 'move' | 'l' | 'r' | 'vol' | 'vol-key' | 'fade-in' | 'fade-out';
 interface ClipDrag {
   mode: DragMode;
   id: string;
@@ -52,6 +53,7 @@ interface ClipDrag {
   y0: number;
   /** volume drag: the band's top and height on screen */
   band?: { top: number; height: number };
+  keyTime?: number;
   moved: boolean;
   last: Doc;
   lanes: { track: TrackId; top: number; bottom: number }[];
@@ -190,12 +192,22 @@ export function Timeline(p: Props) {
     e.stopPropagation();
     p.onSelect(c.id);
     if (isLocked(doc, c.track)) return;
-    const h = (e.target as HTMLElement).dataset.handle as 'l' | 'r' | 'vol' | undefined;
-    let band: ClipDrag['band'];
-    if (h === 'vol') {
-      const r = (e.target as HTMLElement).closest('[data-band]')?.getBoundingClientRect();
-      if (r) band = { top: r.top, height: r.height };
+    const target = e.target as HTMLElement;
+    const handle = target.closest<HTMLElement>('[data-handle]');
+    const h = handle?.dataset.handle as DragMode | undefined;
+    const box = target.closest('[data-band]')?.getBoundingClientRect();
+    const keyTime = h === 'vol-key' ? Number(handle?.dataset.time) : undefined;
+    if (e.altKey && box) {
+      e.preventDefault();
+      const t = c.start + Math.max(0, Math.min(clipLen(c), (e.clientX - box.left) / pps));
+      const next = keyTime !== undefined
+        ? removeVolumeKey(doc, c.id, keyTime)
+        : setVolumeKey(doc, c.id, t, fracToDb((e.clientY - box.top) / box.height));
+      p.onCommit(next, doc);
+      return;
     }
+    let band: ClipDrag['band'];
+    if ((h === 'vol' || h === 'vol-key') && box) band = { top: box.top, height: box.height };
     // window listeners: the clip button is re-created when it changes track, which would drop pointer capture
     const move = (ev: PointerEvent) => onClipMove(ev);
     const up = () => {
@@ -211,18 +223,20 @@ export function Timeline(p: Props) {
       const r = el.getBoundingClientRect();
       return { track: el.dataset.lane as TrackId, top: r.top, bottom: r.bottom };
     });
-    clipDrag.current = { mode: h === 'vol' && !band ? 'move' : (h ?? 'move'), id: c.id, base: doc, clip: c, x0: e.clientX, y0: e.clientY, band, moved: false, last: doc, lanes };
+    clipDrag.current = { mode: (h === 'vol' || h === 'vol-key') && !band ? 'move' : (h ?? 'move'), id: c.id, base: doc, clip: c, x0: e.clientX, y0: e.clientY, band, keyTime, moved: false, last: doc, lanes };
   }
   function onClipMove(e: PointerEvent) {
     const d = clipDrag.current;
     if (!d) return;
     const dx = e.clientX - d.x0;
     const c = d.clip;
-    if (d.mode === 'vol' && d.band) {
+    if ((d.mode === 'vol' || d.mode === 'vol-key') && d.band) {
       if (!d.moved && Math.abs(e.clientY - d.y0) < 2) return;
       const db = fracToDb((e.clientY - d.band.top) / d.band.height);
       d.moved = true;
-      d.last = updateClip(d.base, c.id, { volumeDb: db, muted: false });
+      d.last = d.mode === 'vol-key' && d.keyTime !== undefined
+        ? setVolumeKey(d.base, c.id, d.keyTime, db)
+        : setClipVolumeAt(d.base, c.id, playhead, db);
       setDraggingId(c.id);
       p.onLive(d.last);
       return;
@@ -236,6 +250,9 @@ export function Timeline(p: Props) {
       let s = c.start + dx / pps;
       if (snapOn) s = snapMove(s, clipLen(c), points(c.id), thr);
       next = moveClip(d.base, c.id, track, s);
+    } else if (d.mode === 'fade-in' || d.mode === 'fade-out') {
+      const edge = d.mode === 'fade-in' ? 'in' : 'out';
+      next = setAudioFade(d.base, c.id, edge, fadeLength(c, edge) + (edge === 'in' ? dx : -dx) / pps);
     } else if (d.mode === 'l') {
       let s = c.start + dx / pps;
       if (snapOn) s = snap(s, points(c.id), thr);
@@ -691,17 +708,43 @@ function MediaClipView({ clip: c, kind, media: m, pps, selected, dragging, onDow
   const linked = video && !!m?.hasAudio;
   const name = m?.name ?? 'Missing file';
   const missing = !m?.available;
-  const vol = (bandH: number) => (
+  const vol = (bandH: number) => {
+    const keys = visibleVolumeKeys(c);
+    const y = (db: number) => Math.round(dbToFrac(c.muted ? -30 : db) * (bandH - 2));
+    const x = (t: number) => Math.max(0, Math.min(width, (t - c.start) * pps));
+    const times = [c.start, ...keys.map((k) => volumeKeyTimelineTime(c, k.time)), clipEnd(c)];
+    return <>
+      {(['in', 'out'] as const).map((edge) => {
+        const w = Math.min(width, fadeLength(c, edge) * pps);
+        return <span key={edge} className={`audio-fade ${edge}`} style={{ width: w }} aria-hidden />;
+      })}
+      {(['in', 'out'] as const).map((edge) => {
+        const pos = Math.max(5, Math.min(width - 5, edge === 'in' ? fadeLength(c, edge) * pps : width - fadeLength(c, edge) * pps));
+        return <span key={edge} className="fade-handle" data-testid={`fade-${edge}`} data-handle={`fade-${edge}`} style={{ left: pos }} title={`Drag to set fade ${edge}`} />;
+      })}
+      {c.volumeKeys?.length ? <>
+        <svg className="volume-curve" viewBox={`0 0 ${width} ${bandH}`} preserveAspectRatio="none" aria-hidden>
+          <polyline points={times.map((t) => `${x(t)},${y(clipVolumeDbAt(c, t))}`).join(' ')} fill="none" stroke="#fff" strokeWidth="1.5" />
+        </svg>
+        {keys.map((key) => {
+          const t = volumeKeyTimelineTime(c, key.time);
+          return <span key={key.time} className="volume-key" data-handle="vol-key" data-testid="volume-key" data-time={t}
+            title={`${fmtDb(key.db, false)} at ${fmtPrecise(t)}. Drag vertically; Alt+click to remove.`}
+            style={{ left: Math.max(4, Math.min(width - 4, x(t))), top: y(key.db) }} />;
+        })}
+      </> : (
     <span
       className={'volline' + (c.muted ? ' muted' : '')}
       style={{ top: Math.round(dbToFrac(c.muted ? -30 : c.volumeDb) * (bandH - 2)) }}
       data-handle="vol"
       data-testid="vol-line"
-      title={`Volume ${fmtDb(c.volumeDb, c.muted)}: drag up or down to change`}
+      title={`Volume ${fmtDb(c.volumeDb, c.muted)}: drag up/down; Alt+click adds a keyframe`}
     >
       {dragging && <span className="voltip tc" style={dbToFrac(c.muted ? -30 : c.volumeDb) < 0.5 ? { top: 4 } : undefined}>{fmtDb(c.volumeDb, c.muted)}</span>}
     </span>
-  );
+      )}
+    </>;
+  };
   return (
     <button
       className={'clip' + (video ? ' v' : ' a') + (selected ? ' sel' : '') + (dragging ? ' dragging' : '') + (missing ? ' missing' : '')}
@@ -725,13 +768,13 @@ function MediaClipView({ clip: c, kind, media: m, pps, selected, dragging, onDow
     >
       {video && rt?.thumb && <span className="film" style={{ backgroundImage: `url(${rt.thumb})`, bottom: linked ? 36 : 0 }} aria-hidden />}
       {!video && (
-        <span className="aband" data-band>
+        <span className="aband" data-band title="Alt+click to add volume keyframe">
           <Waveform peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={30} gain={gain} color="rgba(27,20,5,0.45)" bottom={0} />
           {vol(30)}
         </span>
       )}
       {linked && (
-        <span className="band" style={{ background: c.muted ? '#6B5A33' : 'var(--audio)' }} data-testid="clip-audio" data-band>
+        <span className="band" style={{ background: c.muted ? '#6B5A33' : 'var(--audio)' }} data-testid="clip-audio" data-band title="Alt+click to add volume keyframe">
           <Waveform peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={34} gain={gain} color="rgba(27,20,5,0.45)" bottom={0} />
           <span className="vol tc">Audio · {fmtDb(c.volumeDb, c.muted)}</span>
           {vol(36)}

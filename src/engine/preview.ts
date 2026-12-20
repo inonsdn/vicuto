@@ -2,6 +2,7 @@ import type { Clip, MediaItem, Track } from '../types';
 import { audibleClips, clipEnd, clipsAt, visualClips } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
+import { hasAudioAutomation, scheduleClipGain } from '../lib/audioEnvelope';
 import { DecodedSource } from './decodedSource';
 import { drawClip } from './compose';
 import { drawText, fontReady, loadFont, textOf } from './text';
@@ -55,7 +56,7 @@ export class PreviewEngine {
   /** What the audio schedule depends on (not volume, which is changed in place). */
   private scheduleKey(clips: Clip[]) {
     return clips
-      .map((c) => `${c.id}:${c.mediaId}:${c.start}:${c.in}:${c.out}:${c.muted}:${mediaStore.get(c.mediaId)?.audio ? 1 : 0}`)
+      .map((c) => `${c.id}:${c.mediaId}:${c.start}:${c.in}:${c.out}:${c.muted}:${JSON.stringify([c.fadeIn, c.fadeOut, c.volumeKeys, hasAudioAutomation(c) ? c.volumeDb : null])}:${mediaStore.get(c.mediaId)?.audio ? 1 : 0}`)
       .join('|');
   }
 
@@ -77,7 +78,7 @@ export class PreviewEngine {
     }
     if (this.playing) {
       if (this.scheduleKey(this.audible) !== this.audioKey) this.restartAudio();
-      else for (const c of this.audible) this.gains.get(c.id)?.gain.setTargetAtTime(dbToGain(c.volumeDb), this.ctx!.currentTime, 0.02);
+      else for (const c of this.audible) if (!hasAudioAutomation(c)) this.gains.get(c.id)?.gain.setTargetAtTime(dbToGain(c.volumeDb), this.ctx!.currentTime, 0.02);
     } else this.draw(this.time);
   }
 
@@ -201,7 +202,7 @@ export class PreviewEngine {
       const src = ctx.createBufferSource();
       src.buffer = buf;
       const gain = ctx.createGain();
-      gain.gain.value = dbToGain(c.volumeDb);
+      scheduleClipGain(gain.gain, c, from, end, now + (from - t));
       src.connect(gain).connect(ctx.destination);
       src.start(now + (from - t), offset, end - from);
       this.sources.push(src);

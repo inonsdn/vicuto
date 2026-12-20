@@ -19,7 +19,7 @@ import type { Clip, MediaItem, Track } from '../types';
 import { audibleClips, clipEnd, neededMediaIds, visualClips } from '../lib/timeline';
 import { ensureAudio } from '../lib/media';
 import { mediaStore } from '../lib/mediaStore';
-import { dbToGain } from '../lib/time';
+import { scheduleClipGain } from '../lib/audioEnvelope';
 
 import { AUDIO_BPS, videoBitrate, type Quality, type Res, RES } from './exportOptions';
 
@@ -55,7 +55,7 @@ export async function mixAudio(clips: Clip[], t0: number, t1: number): Promise<A
     const src = ctx.createBufferSource();
     src.buffer = buf;
     const gain = ctx.createGain();
-    gain.gain.value = dbToGain(c.volumeDb);
+    scheduleClipGain(gain.gain, c, s, e, s - t0);
     src.connect(gain).connect(ctx.destination);
     src.start(s - t0, offset, e - s);
   }
