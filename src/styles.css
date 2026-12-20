@@ -231,3 +231,6 @@ input[type='range'] { accent-color: var(--accent); }
 .project-dimensions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .project-color { display: flex; align-items: center; gap: 10px; }
 .project-color input[type="color"] { width: 50px; height: 34px; padding: 3px; background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
+
+.preview-quality { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--text2); }
+.preview-quality .sel { width: auto; min-width: 76px; padding: 4px 8px; font-size: 12px; }

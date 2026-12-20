@@ -60,7 +60,11 @@ export function scaledDimensions(width: number, height: number, scale: number, m
   return { w: even(width * ratioScale), h: even(height * ratioScale) };
 }
 
+export type PreviewQuality = 'full' | 'half' | 'quarter';
+export const PREVIEW_SCALE = { full: 1, half: 0.5, quarter: 0.25 } as const;
+
 /** 1280×720 for the initial project, 720×1280 for portrait, preserving project proportions. */
-export function previewSize(settings: ProjectSettings): { w: number; h: number } {
-  return scaledDimensions(settings.width, settings.height, Math.min(1, 720 / Math.min(settings.width, settings.height)), 1280);
+export function previewSize(settings: ProjectSettings, quality: PreviewQuality = 'full'): { w: number; h: number } {
+  const scale = PREVIEW_SCALE[quality];
+  return scaledDimensions(settings.width, settings.height, scale * Math.min(1, 720 / Math.min(settings.width, settings.height), 1280 / Math.max(settings.width, settings.height)), 1280 * scale);
 }

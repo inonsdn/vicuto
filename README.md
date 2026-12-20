@@ -17,6 +17,7 @@ A video editor that runs entirely in the browser. No server and no database: med
   - **Export range**: drag on the strip above the time ruler (drag its edges or middle to adjust), or use Set in / Set out.
   - Copy and paste a clip at the playhead (Ctrl+C / Ctrl+V). Undo / redo (Ctrl+Z / Ctrl+Shift+Z).
 - **Project settings**: choose 16:9, 9:16, 1:1, 4:5, 21:9, or a custom canvas (even dimensions 16–4096 px). Pick the background color and default frame rate. Preview, selection overlays and export share these settings; undo/redo and reload preserve them. Projects from v1 or v2 migrate to v3 without changing clips or media IDs.
+- **Preview quality**: select Full, Half, or Quarter for a lower-resolution preview without changing the project or export. 4K video generates a silent temporary proxy in a background worker; Half/Quarter use a ready proxy and fall back to the original when unavailable. Full preview and every export always use the original file. Proxies regenerate after reload and are released when their source is removed.
 - **Clip panel**: source in / out (±1 s), duration, used part of the source, volume and mute.
 - **Export MP4**: whole timeline or the selected range, 720p / 1080p (project size) / 4K (relative to project size, capped at 4096 px), 24–60 fps, three quality levels. H.264 video and AAC audio, encoded in the browser with WebCodecs ([Mediabunny](https://mediabunny.dev)). Browsers without a native AAC encoder use a WASM one.
 

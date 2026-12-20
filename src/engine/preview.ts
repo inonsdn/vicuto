@@ -4,7 +4,7 @@ import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
 import { DecodedSource } from './decodedSource';
 import { drawClip } from './compose';
-import { settingsOf } from '../lib/projectSettings';
+import { settingsOf, type PreviewQuality } from '../lib/projectSettings';
 import { drawText, fontReady, loadFont, textOf } from './text';
 
 interface SeekInfo {
@@ -44,6 +44,8 @@ export class PreviewEngine {
   private time = 0;
   private length = 10;
   private settings = settingsOf();
+  private quality: PreviewQuality = 'full';
+  private decodedFiles = new Map<string, File>();
   onTime: (t: number) => void = () => {};
   onEnded: () => void = () => {};
 
@@ -61,17 +63,25 @@ export class PreviewEngine {
       .join('|');
   }
 
-  setData(clips: Clip[], media: MediaItem[], length: number, tracks: Track[], settings?: ProjectSettings) {
+  setData(clips: Clip[], media: MediaItem[], length: number, tracks: Track[], settings?: ProjectSettings, quality: PreviewQuality = 'full') {
     this.settings = settingsOf(settings);
+    this.quality = quality;
     this.visuals = visualClips(clips, tracks);
     this.audible = audibleClips(clips, tracks);
     this.media = new Map(media.map((m) => [m.id, m]));
     this.length = length;
     const ids = new Set(this.visuals.map((c) => c.id));
+    for (const [id, file] of this.decodedFiles) {
+      if (mediaStore.get(id)?.file !== file) {
+        this.decoded.get(id)?.dispose();
+        this.decoded.delete(id);
+        this.decodedFiles.delete(id);
+      }
+    }
     for (const [id, el] of this.videos) {
       const c = clips.find((x) => x.id === id);
-      const rt = c && mediaStore.get(c.mediaId);
-      if (!ids.has(id) || !rt || el.dataset.src !== rt.url) {
+      const url = c && this.sourceUrl(c);
+      if (!ids.has(id) || !url || el.dataset.src !== url) {
         el.pause();
         el.removeAttribute('src');
         el.load();
@@ -221,9 +231,17 @@ export class PreviewEngine {
     }
   }
 
+  private proxyUrl(c: Clip): string | undefined {
+    return this.quality === 'full' ? undefined : mediaStore.get(c.mediaId)?.proxy?.url;
+  }
+
+  private sourceUrl(c: Clip): string | undefined {
+    return this.proxyUrl(c) ?? mediaStore.get(c.mediaId)?.url;
+  }
+
   private videoFor(c: Clip): HTMLVideoElement | null {
-    const rt = mediaStore.get(c.mediaId);
-    if (!rt) return null;
+    const url = this.sourceUrl(c);
+    if (!url) return null;
     let el = this.videos.get(c.id);
     if (!el) {
       el = document.createElement('video');
@@ -231,9 +249,10 @@ export class PreviewEngine {
       el.playsInline = true;
       el.preload = 'auto';
       el.crossOrigin = 'anonymous';
-      el.dataset.src = rt.url;
+      el.dataset.src = url;
       el.dataset.media = c.mediaId;
-      el.src = rt.url;
+      el.dataset.proxy = this.proxyUrl(c) === url ? '1' : '0';
+      el.src = url;
       el.addEventListener('seeking', () => {
         const info = this.seekInfo.get(el!) ?? { at: 0, latency: 0.15, started: 0 };
         info.started = performance.now();
@@ -245,8 +264,18 @@ export class PreviewEngine {
         if (!this.playing) this.draw(this.time);
       });
       el.addEventListener('error', () => {
-        // the browser can't play this file: decode it with WebCodecs instead
+        if (this.videos.get(c.id) !== el) return;
         const mid = el!.dataset.media!;
+        if (el!.dataset.proxy === '1') {
+          // A finished proxy may still be unplayable in this browser. Revert to the untouched source.
+          if (mediaStore.get(mid)?.proxy?.url === url) {
+            mediaStore.patch(mid, { proxy: undefined, proxyStatus: 'unavailable' });
+          }
+          this.release(c.id);
+          if (!this.playing) this.draw(this.time);
+          return;
+        }
+        // the browser can't play the original: decode it with WebCodecs instead
         if (!this.decoded.has(mid)) this.useDecoder(mid);
       });
       el.addEventListener('loadeddata', () => {
@@ -282,7 +311,7 @@ export class PreviewEngine {
       if (c.start > t && c.start - t < 1.5) {
         soon.add(c.id);
         const el = this.videoFor(c);
-        const at = this.origin(c) + c.in;
+        const at = this.origin(c, el) + c.in;
         if (el && !el.seeking && Math.abs(el.currentTime - at) > 0.05) el.currentTime = at;
       }
     }
@@ -293,7 +322,7 @@ export class PreviewEngine {
       if (!c || t < c.start - 10 || t > clipEnd(c) + 10 || this.videos.size > 12) this.release(id);
     }
     const layers = active.map((c) => {
-      const dec = this.decoded.get(c.mediaId);
+      const dec = this.proxyUrl(c) ? null : this.decoded.get(c.mediaId);
       if (dec) {
         dec.request(this.origin(c) + c.in + (t - c.start), this.playing);
         return { c, dec, el: null };
@@ -345,27 +374,29 @@ export class PreviewEngine {
     const rt = mediaStore.get(mediaId);
     if (!rt) return;
     this.decoded.set(mediaId, null);
+    this.decodedFiles.set(mediaId, rt.file);
     const dec = new DecodedSource(rt.file, () => {
       if (!this.playing) this.draw(this.time);
     });
     dec.ready.then((ok) => {
-      if (!ok) {
+      if (!ok || mediaStore.get(mediaId)?.file !== rt.file || this.decodedFiles.get(mediaId) !== rt.file) {
         dec.dispose();
         return;
       }
       this.decoded.set(mediaId, dec);
-      for (const [id, el] of this.videos) if (el.dataset.media === mediaId) this.release(id);
+      for (const [id, el] of this.videos) if (el.dataset.media === mediaId && el.dataset.proxy !== '1') this.release(id);
       if (!this.playing) this.draw(this.time);
     });
   }
 
-  private origin(c: Clip) {
-    return this.media.get(c.mediaId)?.origin ?? 0;
+  private origin(c: Clip, el?: HTMLVideoElement | null) {
+    // The original may begin at a nonzero timestamp; generated proxies are normalized.
+    return el?.dataset.proxy === '1' ? 0 : this.media.get(c.mediaId)?.origin ?? 0;
   }
 
   private sync(c: Clip, el: HTMLVideoElement, t: number) {
     {
-      const target = this.origin(c) + c.in + (t - c.start);
+      const target = this.origin(c, el) + c.in + (t - c.start);
       if (this.playing) {
         const info = this.seekInfo.get(el) ?? { at: 0, latency: 0.15, started: 0 };
         this.seekInfo.set(el, info);
@@ -403,6 +434,7 @@ export class PreviewEngine {
     this.pause();
     for (const d of this.decoded.values()) d?.dispose();
     this.decoded.clear();
+    this.decodedFiles.clear();
     for (const el of this.videos.values()) {
       el.removeAttribute('src');
       el.load();
