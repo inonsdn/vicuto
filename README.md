@@ -19,6 +19,10 @@ A video editor that runs entirely in the browser. No server and no database: med
 - **Clip panel**: source in / out (±1 s), duration, used part of the source, volume and mute.
 - **Export MP4**: whole timeline or the selected range, 720p / 1080p / 4K, 24–60 fps, three quality levels. H.264 video and AAC audio, encoded in the browser with WebCodecs ([Mediabunny](https://mediabunny.dev)). Browsers without a native AAC encoder use a WASM one.
 
+### Animated keyframes
+
+Select a video or text clip, seek to a point inside it, and add a diamond in the Keyframes panel. Change transform or text placement/opacity at another time to create an animated key. Use the arrow buttons to jump between keys, remove the current key, or select linear, ease-in, ease-out, or ease-in/out interpolation. The markers on the clip show key positions. Preview and export sample the same keys; moving, trimming and splitting keep the animation with the source.
+
 ### Keyboard
 
 Space play/pause · Shift+scroll move the timeline sideways · Ctrl+scroll zoom the timeline · S split selected unlocked clip · Delete remove unlocked clip / range · Ctrl+C / Ctrl+V copy / paste clip • T add text • R range tool / A select tool · I / O set range in / out · Home / End · Ctrl+Z / Ctrl+Shift+Z

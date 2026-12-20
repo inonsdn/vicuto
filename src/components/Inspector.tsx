@@ -1,6 +1,8 @@
-import type { Clip, MediaItem, TextStyle, Track, Transform } from '../types';
+import type { Clip, KeyframeEase, MediaItem, TextStyle, Track, Transform } from '../types';
 import { TransformPanel } from './TransformPanel';
 import { TextPanel } from './TextPanel';
+import { KeyframePanel } from './KeyframePanel';
+import { textAt, transformAt } from '../lib/keyframes';
 import { clipLen } from '../lib/timeline';
 import { fmtDb, fmtPrecise } from '../lib/time';
 import { IMuted, ISpeaker } from './Icons';
@@ -9,6 +11,10 @@ interface Props {
   clip: Clip | null;
   track: Track | undefined;
   media: MediaItem | null;
+  playhead: number;
+  onKeyframe: () => void;
+  onKeyframeEase: (ease: KeyframeEase) => void;
+  onSeek: (t: number) => void;
   onTrimIn: (delta: number) => void;
   onTrimOut: (delta: number) => void;
   onVolume: (db: number, commit: boolean) => void;
@@ -17,7 +23,7 @@ interface Props {
   onText: (patch: Partial<TextStyle>, done: boolean) => void;
 }
 
-export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText }: Props) {
+export function Inspector({ clip, track, media, playhead, onKeyframe, onKeyframeEase, onSeek, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText }: Props) {
   return (
     <section aria-label="Clip inspector" className="insp">
       <div className="insp-body">
@@ -37,7 +43,8 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
               <span className="sub">Drag the clip's edges on the timeline to make it longer or shorter.</span>
             </div>
             <div className="sep" />
-            <TextPanel key={clip.id} text={clip.text} onChange={onText} />
+            <KeyframePanel clip={clip} playhead={playhead} onToggle={onKeyframe} onEase={onKeyframeEase} onSeek={onSeek} />
+            <TextPanel key={clip.id} text={textAt(clip, playhead)} onChange={onText} />
           </>
         ) : clip && media ? (
           <>
@@ -158,7 +165,8 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
             {track?.kind === 'video' && (
               <>
                 <div className="sep" />
-                <TransformPanel tf={clip.tf} onChange={onTransform} />
+                <KeyframePanel clip={clip} playhead={playhead} onToggle={onKeyframe} onEase={onKeyframeEase} onSeek={onSeek} />
+                <TransformPanel tf={transformAt(clip, playhead)} onChange={onTransform} />
               </>
             )}
           </>

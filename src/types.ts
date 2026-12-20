@@ -56,9 +56,22 @@ export interface Clip {
   muted: boolean;
   /** Size, position, crop and opacity of a video clip (missing = defaults). */
   tf?: Transform;
+  /** Numeric transform keyframes at source timestamps (seconds). */
+  tfKeys?: Keyframe<Transform>[];
   /** Set on text clips; their mediaId is ''. */
   text?: TextStyle;
+  /** Position/opacity keyframes for text, also at source timestamps. */
+  textKeys?: Keyframe<TextTransform>[];
 }
+
+export type KeyframeEase = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out';
+export interface Keyframe<T> {
+  time: number;
+  value: T;
+  /** Easing of the segment from this key to the next. */
+  ease: KeyframeEase;
+}
+export type TextTransform = Pick<TextStyle, 'x' | 'y' | 'opacity'>;
 
 export type TextAnim = 'none' | 'fade' | 'slide-up' | 'slide-down' | 'slide-left' | 'slide-right' | 'zoom' | 'pop' | 'typewriter' | 'blur';
 export type TextMotion = 'none' | 'float' | 'pulse' | 'shake' | 'scroll-up' | 'ticker' | 'spin' | 'wave';

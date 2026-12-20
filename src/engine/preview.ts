@@ -4,7 +4,8 @@ import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
 import { DecodedSource } from './decodedSource';
 import { drawClip } from './compose';
-import { drawText, fontReady, loadFont, textOf } from './text';
+import { drawText, fontReady, loadFont } from './text';
+import { transformAt, textAt } from '../lib/keyframes';
 
 interface SeekInfo {
   at: number; // performance.now() of the last seek while playing
@@ -309,13 +310,13 @@ export class PreviewEngine {
         const layer = byId.get(c.id);
         if (layer?.dec?.frame) {
           const frame = layer.dec.frame.canvas;
-          drawClip(g, frame as CanvasImageSource, frame.width, frame.height, W, H, c.tf);
+          drawClip(g, frame as CanvasImageSource, frame.width, frame.height, W, H, transformAt(c, t));
         } else if (layer?.el && layer.el.readyState >= 2) {
-          drawClip(g, layer.el, layer.el.videoWidth, layer.el.videoHeight, W, H, c.tf);
+          drawClip(g, layer.el, layer.el.videoWidth, layer.el.videoHeight, W, H, transformAt(c, t));
         }
         continue;
       }
-      const st = textOf(c.text);
+      const st = textAt(c, t);
       if (!fontReady(st)) {
         const key = `${st.font}|${st.bold}|${st.italic}|${st.content}`;
         if (!this.fontWait.has(key)) {
