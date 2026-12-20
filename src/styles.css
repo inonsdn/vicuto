@@ -235,3 +235,6 @@ input[type='range'] { accent-color: var(--accent); }
 .project-name-row input { min-width: 0; flex: 1; padding: 8px; border: 1px solid var(--line2); border-radius: 6px; background: var(--lane); color: var(--text); font: inherit; }
 .project-actions .btn { height: 30px; padding: 0 9px; }
 .project-storage-error { padding: 10px 18px; color: var(--accent-soft); background: var(--panel); }
+
+/* Long export forms remain scrollable on short viewports. */
+.dialog { max-height: calc(100dvh - 32px); overflow-y: auto; }
