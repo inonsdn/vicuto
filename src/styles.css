@@ -106,8 +106,21 @@ input[type='range'] { accent-color: var(--accent); }
 .tl-scroll { overflow-x: auto; margin: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--lane); }
 .tl-inner { position: relative; }
 .tl-row { display: flex; }
-.tl-head { position: sticky; left: 0; z-index: 6; flex: 0 0 112px; box-sizing: border-box; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--panel2); }
-.tl-head.track { padding: 0 12px; display: flex; align-items: center; gap: 8px; }
+.tl-head { position: sticky; left: 0; z-index: 6; flex: 0 0 178px; box-sizing: border-box; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--panel2); }
+.tl-head.track { padding: 3px 7px; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.track-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.track-name { background: transparent; color: var(--text2); border: 1px solid transparent; border-radius: 3px; font: inherit; font-size: 12px; flex: 1; width: 0; min-width: 0; padding: 1px 3px; }
+.track-name:hover, .track-name:focus { border-color: var(--line2); background: var(--lane); outline-color: var(--accent); }
+.track-controls { display: flex; align-items: center; gap: 2px; }
+.track-control { width: 21px; height: 17px; flex: 0 0 21px; background: var(--btn); color: var(--text2); border: 1px solid var(--line2); border-radius: 3px; padding: 0; line-height: 14px; font-size: 11px; cursor: pointer; }
+.track-control[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+.track-control:hover:not(:disabled) { border-color: var(--accent); }
+.track-control:disabled { opacity: .35; cursor: default; }
+.track-remove:hover:not(:disabled) { color: var(--accent-soft); }
+.track-add { cursor: pointer; font-family: inherit; }
+.track-add option { background: var(--panel); color: var(--text); }
+.lane.locked, .lane.locked .clip, .lane.locked .clip .handle, .lane.locked .clip .volline { cursor: not-allowed; }
+.lane.hidden-track .clip { opacity: .5; }
 .tag { font-size: 11px; font-weight: 500; padding: 2px 6px; border-radius: 4px; }
 .rangestrip { position: relative; flex: 0 0 auto; height: 22px; border-bottom: 1px solid var(--line); background: var(--panel); cursor: col-resize; touch-action: none; }
 .rangebox { position: absolute; top: 3px; bottom: 3px; border-radius: 3px; background: var(--accent); color: var(--accent-ink); font-size: 10px; font-weight: 600; line-height: 16px; padding: 0 6px; overflow: hidden; white-space: nowrap; cursor: grab; }

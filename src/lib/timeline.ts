@@ -1,11 +1,76 @@
-import type { Clip, Doc, MediaItem, Range, TextStyle, TrackId } from '../types';
-import { DEFAULT_TEXT, trackKind } from '../types';
+import type { Clip, Doc, MediaItem, Range, TextStyle, Track, TrackId, TrackKind } from '../types';
+import { DEFAULT_TEXT } from '../types';
 
 export const MIN_CLIP = 0.1;
 export const MIN_TIMELINE = 10;
 
 let counter = 0;
 export const uid = (p: string) => `${p}${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** Track operations are immutable, so they participate in the existing undo/redo history. */
+export const getTrack = (doc: Doc, id: TrackId) => doc.tracks.find((t) => t.id === id);
+export const isLocked = (doc: Doc, id: TrackId) => getTrack(doc, id)?.locked !== false;
+
+export function addTrack(doc: Doc, kind: TrackKind): Doc {
+  const label = kind[0].toUpperCase() + kind.slice(1);
+  let n = 1;
+  while (doc.tracks.some((t) => t.name === `${label} ${n}`)) n++;
+  const track: Track = { id: uid('track-'), name: `${label} ${n}`, kind, muted: false, solo: false, hidden: false, locked: false };
+  const index = doc.tracks.findIndex((t) => t.kind === kind);
+  // Insert at the top of the same-kind tracks if any; otherwise use the natural text/video/audio grouping.
+  const kinds: TrackKind[] = ['text', 'video', 'audio'];
+  const below = doc.tracks.findIndex((t) => kinds.indexOf(t.kind) > kinds.indexOf(kind));
+  const at = index >= 0 ? index : below >= 0 ? below : doc.tracks.length;
+  const tracks = [...doc.tracks];
+  tracks.splice(at, 0, track);
+  return { ...doc, tracks };
+}
+
+export function updateTrack(doc: Doc, id: TrackId, patch: Partial<Pick<Track, 'name' | 'muted' | 'solo' | 'hidden' | 'locked'>>): Doc {
+  const track = getTrack(doc, id);
+  if (!track) return doc;
+  const next = { ...track, ...patch, name: patch.name?.trim() || track.name };
+  if (track.kind === 'text') next.muted = next.solo = false;
+  if (track.kind === 'audio') next.hidden = false;
+  if (Object.keys(next).every((key) => track[key as keyof Track] === next[key as keyof Track])) return doc;
+  return { ...doc, tracks: doc.tracks.map((t) => t.id === id ? next : t) };
+}
+
+export function reorderTrack(doc: Doc, id: TrackId, dir: -1 | 1): Doc {
+  const from = doc.tracks.findIndex((t) => t.id === id);
+  const to = from + dir;
+  if (from < 0 || to < 0 || to >= doc.tracks.length) return doc;
+  const tracks = [...doc.tracks];
+  [tracks[from], tracks[to]] = [tracks[to], tracks[from]];
+  return { ...doc, tracks };
+}
+
+export function removeTrack(doc: Doc, id: TrackId): Doc {
+  if (isLocked(doc, id)) return doc;
+  return { ...doc, tracks: doc.tracks.filter((t) => t.id !== id), clips: doc.clips.filter((c) => c.track !== id) };
+}
+
+/** Visible clips in paint order (bottom first), shared by preview and export. */
+export function visualClips(clips: Clip[], tracks: readonly Track[]): Clip[] {
+  const order = new Map(tracks.map((t, i) => [t.id, i]));
+  const visible = new Set(tracks.filter((t) => t.kind !== 'audio' && !t.hidden).map((t) => t.id));
+  return clips.filter((c) => visible.has(c.track)).sort((a, b) => order.get(b.track)! - order.get(a.track)!);
+}
+
+/** Mute beats solo, and hide/lock do not change sound. */
+export function audibleClips(clips: Clip[], tracks: readonly Track[]): Clip[] {
+  const solo = tracks.some((t) => t.kind !== 'text' && t.solo);
+  const audible = new Set(tracks.filter((t) => t.kind !== 'text' && !t.muted && (!solo || t.solo)).map((t) => t.id));
+  return clips.filter((c) => !c.muted && audible.has(c.track));
+}
+
+export function neededMediaIds(clips: Clip[], tracks: readonly Track[], media: MediaItem[]): Set<string> {
+  const withAudio = new Set(media.filter((m) => m.hasAudio).map((m) => m.id));
+  return new Set([
+    ...visualClips(clips, tracks).filter((c) => !c.text).map((c) => c.mediaId),
+    ...audibleClips(clips, tracks).filter((c) => withAudio.has(c.mediaId)).map((c) => c.mediaId),
+  ]);
+}
 
 export const clipLen = (c: Clip) => c.out - c.in;
 export const clipEnd = (c: Clip) => c.start + clipLen(c);
@@ -83,14 +148,18 @@ export function makeClip(media: MediaItem, track: TrackId, start: number): Clip 
 }
 
 /** Picks the track a media item goes to when added with "+". */
-export function defaultTrack(clips: Clip[], media: MediaItem): TrackId {
-  if (media.kind === 'video') return 'V1';
-  return trackEnd(clips, 'A1') <= trackEnd(clips, 'A2') ? 'A1' : 'A2';
+export function defaultTrack(doc: Doc, kind: TrackKind): TrackId {
+  const candidates = doc.tracks.filter((t) => t.kind === kind && !t.locked);
+  const first = candidates[0];
+  if (!first) throw new Error(`Add or unlock a ${kind} track first.`);
+  if (kind !== 'audio') return candidates[candidates.length - 1].id;
+  return candidates.reduce((a, b) => trackEnd(doc.clips, a.id) <= trackEnd(doc.clips, b.id) ? a : b, first).id;
 }
 
 export function addClip(doc: Doc, media: MediaItem, track?: TrackId, at?: number): { doc: Doc; id: string } {
-  const t = track ?? defaultTrack(doc.clips, media);
-  if (trackKind(t) !== media.kind) throw new Error(`Cannot put ${media.kind} on ${t}`);
+  const t = track ?? defaultTrack(doc, media.kind);
+  if (getTrack(doc, t)?.kind !== media.kind) throw new Error(`Cannot put ${media.kind} on that track.`);
+  if (isLocked(doc, t)) throw new Error('Unlock the track first.');
   const len = media.duration;
   const desired = at ?? trackEnd(doc.clips, t);
   const clip = makeClip(media, t, 0);
@@ -99,8 +168,11 @@ export function addClip(doc: Doc, media: MediaItem, track?: TrackId, at?: number
 }
 
 /** Pastes a copy of `src` near `at` on its track (or `track`). */
-export function pasteClip(doc: Doc, src: Clip, at: number, track?: TrackId): { doc: Doc; id: string } {
-  const t = track && trackKind(track) === trackKind(src.track) ? track : src.track;
+export function pasteClip(doc: Doc, src: Clip, at: number, track?: TrackId, sourceKind?: TrackKind): { doc: Doc; id: string } {
+  const kind = sourceKind ?? getTrack(doc, src.track)?.kind ?? (src.text ? 'text' : undefined);
+  if (!kind) throw new Error('The copied track is no longer available.');
+  const sameKind = (id: TrackId) => getTrack(doc, id)?.kind === kind && !isLocked(doc, id);
+  const t = track && sameKind(track) ? track : sameKind(src.track) ? src.track : defaultTrack(doc, kind);
   const clip: Clip = { ...src, id: uid('c'), track: t };
   clip.start = freeSlot(doc.clips, t, clipLen(src), Math.max(0, at));
   return { doc: normalize({ ...doc, clips: [...doc.clips, clip] }), id: clip.id };
@@ -110,8 +182,10 @@ const replace = (doc: Doc, c: Clip): Doc => normalize({ ...doc, clips: doc.clips
 
 export function moveClip(doc: Doc, id: string, track: TrackId, desiredStart: number): Doc {
   const c = doc.clips.find((x) => x.id === id);
-  if (!c) return doc;
-  const t = trackKind(track) === trackKind(c.track) ? track : c.track;
+  if (!c || isLocked(doc, c.track)) return doc;
+  const target = getTrack(doc, track);
+  const t = target?.kind === getTrack(doc, c.track)?.kind ? track : c.track;
+  if (isLocked(doc, t)) return doc;
   const start = freeSlot(doc.clips, t, clipLen(c), Math.max(0, desiredStart), id);
   if (start === c.start && t === c.track) return doc;
   return replace(doc, { ...c, track: t, start });
@@ -131,7 +205,7 @@ function neighbours(doc: Doc, c: Clip) {
 /** Moves the clip's left edge to `newStart` (trims or extends the start, end stays put). */
 export function trimStart(doc: Doc, id: string, newStart: number): Doc {
   const c = doc.clips.find((x) => x.id === id);
-  if (!c) return doc;
+  if (!c || isLocked(doc, c.track)) return doc;
   const { prevEnd } = neighbours(doc, c);
   const lo = Math.max(prevEnd, c.start - c.in, 0);
   const hi = clipEnd(c) - MIN_CLIP;
@@ -144,7 +218,7 @@ export function trimStart(doc: Doc, id: string, newStart: number): Doc {
 /** Moves the clip's right edge to `newEnd` (trims or extends the end). */
 export function trimEnd(doc: Doc, id: string, newEnd: number, mediaDuration: number): Doc {
   const c = doc.clips.find((x) => x.id === id);
-  if (!c) return doc;
+  if (!c || isLocked(doc, c.track)) return doc;
   const { nextStart } = neighbours(doc, c);
   const lo = c.start + MIN_CLIP;
   const hi = Math.min(nextStart, c.start + (mediaDuration - c.in));
@@ -156,7 +230,7 @@ export function trimEnd(doc: Doc, id: string, newEnd: number, mediaDuration: num
 
 export function splitClip(doc: Doc, id: string, t: number): { doc: Doc; rightId: string | null } {
   const c = doc.clips.find((x) => x.id === id);
-  if (!c || t < c.start + MIN_CLIP - 1e-9 || t > clipEnd(c) - MIN_CLIP + 1e-9) return { doc, rightId: null };
+  if (!c || isLocked(doc, c.track) || t < c.start + MIN_CLIP - 1e-9 || t > clipEnd(c) - MIN_CLIP + 1e-9) return { doc, rightId: null };
   const cut = c.in + (t - c.start);
   const left: Clip = { ...c, out: cut };
   const right: Clip = { ...c, id: uid('c'), start: t, in: cut };
@@ -177,12 +251,13 @@ export function clampToSource(doc: Doc, mediaId: string, duration: number): Doc 
 }
 
 export function removeClip(doc: Doc, id: string): Doc {
-  return { ...doc, clips: doc.clips.filter((c) => c.id !== id) };
+  const c = doc.clips.find((x) => x.id === id);
+  return !c || isLocked(doc, c.track) ? doc : { ...doc, clips: doc.clips.filter((c) => c.id !== id) };
 }
 
 export function updateClip(doc: Doc, id: string, patch: Partial<Pick<Clip, 'volumeDb' | 'muted' | 'tf'>>): Doc {
   const c = doc.clips.find((x) => x.id === id);
-  if (!c) return doc;
+  if (!c || isLocked(doc, c.track)) return doc;
   if (Object.entries(patch).every(([k, v]) => c[k as keyof Clip] === v)) return doc;
   return replace(doc, { ...c, ...patch });
 }
@@ -201,10 +276,9 @@ export function clipsAt(clips: Clip[], t: number): Clip[] {
   return clips.filter((c) => c.start <= t + 1e-9 && t < clipEnd(c) - 1e-9);
 }
 
-/** The visible video clip at t: Video 2 wins over Video 1. */
-export function topVideoAt(clips: Clip[], t: number): Clip | null {
-  const at = clipsAt(clips, t);
-  return at.find((c) => c.track === 'V2') ?? at.find((c) => c.track === 'V1') ?? null;
+/** The highest visible video clip at t. */
+export function topVideoAt(doc: Doc, t: number): Clip | null {
+  return clipsAt(visualClips(doc.clips, doc.tracks), t).filter((c) => getTrack(doc, c.track)?.kind === 'video').at(-1) ?? null;
 }
 
 export function snapPoints(clips: Clip[], excludeId: string | null, playhead: number, range: Range | null): number[] {
@@ -270,7 +344,7 @@ export function removeRange(doc: Doc, tracks: TrackId[], a: number, b: number): 
   const clips = doc.clips.flatMap((c): Clip[] => {
     const s = c.start;
     const e = clipEnd(c);
-    if (!tracks.includes(c.track) || e <= lo + 1e-9 || s >= hi - 1e-9) return [c];
+    if (isLocked(doc, c.track) || !tracks.includes(c.track) || e <= lo + 1e-9 || s >= hi - 1e-9) return [c];
     changed = true;
     const out: Clip[] = [];
     if (lo - s >= CRUMB) out.push({ ...c, out: c.in + (lo - s) });
@@ -284,19 +358,21 @@ export function removeRange(doc: Doc, tracks: TrackId[], a: number, b: number): 
 export function tracksBetween(t1: TrackId, t2: TrackId, order: readonly TrackId[]): TrackId[] {
   const i = order.indexOf(t1);
   const j = order.indexOf(t2);
+  if (i < 0 || j < 0) return [];
   return order.slice(Math.min(i, j), Math.max(i, j) + 1);
 }
 
 /** Text clips have no source file; their "source" starts far in so they can be extended to the left too. */
 export const TEXT_IN = 3600;
 export const TEXT_LEN = 5;
-export const isText = (c: Clip) => c.track[0] === 'T';
+export const isText = (c: Clip) => !!c.text;
 
-/** Adds a text clip at `at` on Text 1 (or Text 2 if Text 1 is busy there). */
+/** Adds text on the lowest unlocked text track with room at the playhead. */
 export function addText(doc: Doc, at: number, style?: Partial<TextStyle>): { doc: Doc; id: string } {
   const start = Math.max(0, at);
   const free = (t: TrackId) => trackClips(doc.clips, t).every((o) => clipEnd(o) <= start + 1e-9 || o.start >= start + TEXT_LEN - 1e-9);
-  const track: TrackId = free('T1') ? 'T1' : free('T2') ? 'T2' : 'T1';
+  const candidates = doc.tracks.filter((t) => t.kind === 'text' && !t.locked).reverse();
+  const track = candidates.find((t) => free(t.id))?.id ?? defaultTrack(doc, 'text');
   const clip: Clip = {
     id: uid('c'),
     mediaId: '',
@@ -314,7 +390,7 @@ export function addText(doc: Doc, at: number, style?: Partial<TextStyle>): { doc
 
 export function updateText(doc: Doc, id: string, patch: Partial<TextStyle>): Doc {
   const c = doc.clips.find((x) => x.id === id);
-  if (!c || !c.text) return doc;
+  if (!c || !c.text || isLocked(doc, c.track)) return doc;
   const text = { ...c.text, ...patch };
   if ((Object.keys(patch) as (keyof TextStyle)[]).every((k) => c.text![k] === text[k])) return doc;
   return replace(doc, { ...c, text });

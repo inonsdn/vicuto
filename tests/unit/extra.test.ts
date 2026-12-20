@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Doc, MediaItem } from '../../src/types';
+import { initialTracks } from '../../src/types';
 import {
   addClip, clipEnd, clipLen, clipsAt, contentEnd, freeSlot, makeRange, MIN_CLIP, MIN_TIMELINE, moveClip, normalize, pasteClip,
   setLength, snap, splitClip, timelineLength, topVideoAt, trimEnd, trimStart, updateClip,
@@ -12,7 +13,7 @@ import { estimateMB, videoBitrate } from '../../src/engine/exportOptions';
 
 const vid = (id: string, duration: number): MediaItem => ({ id, name: id + '.mp4', kind: 'video', duration, hasAudio: true, meta: '', size: 1, available: true });
 const aud = (id: string, duration: number): MediaItem => ({ ...vid(id, duration), kind: 'audio', name: id + '.wav' });
-const empty: Doc = { clips: [], length: 60, range: null };
+const empty: Doc = { tracks: initialTracks(), clips: [], length: 60, range: null };
 const byId = (d: Doc, id: string) => d.clips.find((c) => c.id === id)!;
 
 describe('trim edge cases', () => {
@@ -192,7 +193,7 @@ describe('timeline length floor', () => {
   it('never goes below 10 s, even when empty', () => {
     expect(setLength(empty, -100).length).toBe(MIN_TIMELINE);
     expect(setLength(empty, 3).length).toBe(10);
-    expect(timelineLength({ clips: [], length: 0, range: null })).toBe(10);
+    expect(timelineLength({ tracks: initialTracks(), clips: [], length: 0, range: null })).toBe(10);
   });
   it('content length is rounded up to whole seconds', () => {
     const d = addClip({ ...empty, length: 10 }, vid('a', 12.2)).doc;
@@ -259,14 +260,14 @@ describe('placement and preview helpers', () => {
     let d = addClip(empty, vid('a', 5), 'V1', 0).doc;
     d = addClip(d, vid('b', 5), 'V1', 5).doc;
     expect(clipsAt(d.clips, 5).map((c) => c.mediaId)).toEqual(['b']);
-    expect(topVideoAt(d.clips, 10)).toBeNull();
+    expect(topVideoAt(d, 10)).toBeNull();
   });
   it('V2 wins only where it exists', () => {
     let d = addClip(empty, vid('low', 10), 'V1', 0).doc;
     d = addClip(d, vid('top', 3), 'V2', 1).doc;
-    expect(topVideoAt(d.clips, 0.5)?.mediaId).toBe('low');
-    expect(topVideoAt(d.clips, 1)?.mediaId).toBe('top');
-    expect(topVideoAt(d.clips, 4)?.mediaId).toBe('low');
+    expect(topVideoAt(d, 0.5)?.mediaId).toBe('low');
+    expect(topVideoAt(d, 1)?.mediaId).toBe('top');
+    expect(topVideoAt(d, 4)?.mediaId).toBe('low');
   });
   it('snap picks the nearest point within the threshold', () => {
     expect(snap(4.9, [0, 5.2, 4.8], 0.3)).toBe(4.8);

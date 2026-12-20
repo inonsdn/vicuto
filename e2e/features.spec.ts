@@ -115,7 +115,7 @@ test('range tool removes a part of a clip on the picked tracks, leaving a gap; u
   await page.mouse.move(v1.x + 90, a1.y + 20, { steps: 4 });
   await page.mouse.move(v1.x + 112, a1.y + 20, { steps: 4 });
   await page.mouse.up();
-  await expect(page.getByTestId('cut-label')).toHaveText('0:01.0 – 0:02.0 · V1, A1');
+  await expect(page.getByTestId('cut-label')).toHaveText('0:01.0 – 0:02.0 · Video 1, Audio 1');
   await expect(page.getByTestId('cut-V1')).toBeVisible();
   await expect(page.getByTestId('cut-A1')).toBeVisible();
   await expect(page.getByTestId('cut-V2')).toHaveCount(0);
