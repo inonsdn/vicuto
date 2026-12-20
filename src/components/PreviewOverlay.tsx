@@ -4,8 +4,7 @@ import { clipsAt, isLocked, updateClip, updateText, visualClips } from '../lib/t
 import { textBox, textOf } from '../engine/text';
 import { hitClip, isDefaultTf, layout, tfOf } from '../engine/compose';
 
-const W = 1280;
-const H = 720;
+import { previewSize, settingsOf } from '../lib/projectSettings';
 
 interface Props {
   doc: Doc;
@@ -22,6 +21,7 @@ const dims = (m: MediaItem | undefined) => [m?.width || 16, m?.height || 9] as c
 /** Box around the selected video clip in the preview; drag a picture to move it (like Final Cut's on-screen transform). */
 export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLive, onCommit }: Props) {
   const ref = useRef<SVGSVGElement>(null);
+  const { w: W, h: H } = previewSize(settingsOf(doc.settings));
   // Hit-test the top-most layer first, using the same paint order as both renders.
   const visible = clipsAt(visualClips(doc.clips, doc.tracks), playhead).reverse();
   const sel = visible.find((c) => c.id === selected) ?? null;

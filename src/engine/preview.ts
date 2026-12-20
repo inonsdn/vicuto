@@ -1,9 +1,10 @@
-import type { Clip, MediaItem, Track } from '../types';
+import type { Clip, MediaItem, ProjectSettings, Track } from '../types';
 import { audibleClips, clipEnd, clipsAt, visualClips } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
 import { DecodedSource } from './decodedSource';
 import { drawClip } from './compose';
+import { settingsOf } from '../lib/projectSettings';
 import { drawText, fontReady, loadFont, textOf } from './text';
 
 interface SeekInfo {
@@ -42,6 +43,7 @@ export class PreviewEngine {
   private raf = 0;
   private time = 0;
   private length = 10;
+  private settings = settingsOf();
   onTime: (t: number) => void = () => {};
   onEnded: () => void = () => {};
 
@@ -59,7 +61,8 @@ export class PreviewEngine {
       .join('|');
   }
 
-  setData(clips: Clip[], media: MediaItem[], length: number, tracks: Track[]) {
+  setData(clips: Clip[], media: MediaItem[], length: number, tracks: Track[], settings?: ProjectSettings) {
+    this.settings = settingsOf(settings);
     this.visuals = visualClips(clips, tracks);
     this.audible = audibleClips(clips, tracks);
     this.media = new Map(media.map((m) => [m.id, m]));
@@ -127,6 +130,8 @@ export class PreviewEngine {
     this.startCtx = this.ctx.currentTime;
     this.startPerf = performance.now();
     this.restartAudio();
+    let lastFrame = -1;
+    let lastFps = this.settings.fps;
     const tick = () => {
       if (!this.playing) return;
       let t = this.currentTime();
@@ -139,7 +144,14 @@ export class PreviewEngine {
         return;
       }
       this.time = t;
-      this.draw(t);
+      // Sample the project at its chosen frame rate, while the audio clock drives transport.
+      const fps = this.settings.fps;
+      const frame = Math.floor(t * fps + 1e-9);
+      if (frame !== lastFrame || fps !== lastFps) {
+        lastFrame = frame;
+        lastFps = fps;
+        this.draw(frame / fps);
+      }
       // the rest of the page only needs ~30 updates a second; the preview itself draws every frame
       const now = performance.now();
       if (now - this.lastUi > 33) {
@@ -301,7 +313,7 @@ export class PreviewEngine {
       }
       return;
     }
-    g.fillStyle = '#000';
+    g.fillStyle = this.settings.background;
     g.fillRect(0, 0, W, H);
     const byId = new Map(layers.map((layer) => [layer.c.id, layer] as const));
     for (const c of visible) {
