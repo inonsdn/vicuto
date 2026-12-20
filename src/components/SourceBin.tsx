@@ -128,6 +128,11 @@ export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpe
                   <span className="sub ellip">
                     {m.kind === 'video' ? (m.hasAudio ? 'Video + sound' : 'Video') : 'Audio'} · {m.meta}
                   </span>
+                  {m.available && rt?.proxyStatus && (
+                    <span className="sub ellip" data-testid="proxy-status">
+                      {rt.proxyStatus === 'ready' ? 'Proxy ready' : rt.proxyStatus === 'unavailable' ? 'Proxy unavailable; original used' : 'Creating proxy…'}
+                    </span>
+                  )}
                   {!m.available ? (
                     <span className="used">{busy > 0 ? 'Loading…' : m.sourceUrl ? 'Downloading again…' : 'File missing: use Find file'}</span>
                   ) : n > 0 ? (

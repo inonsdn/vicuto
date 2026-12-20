@@ -2,6 +2,7 @@ import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
 import type { MediaItem } from '../types';
 import { computePeaks, decodeAudio } from './audio';
 import { mediaStore } from './mediaStore';
+import { queueProxy } from './proxy';
 import { uid } from './timeline';
 
 const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|weba)$/i;
@@ -116,6 +117,7 @@ export async function probeFile(file: File, opts: { id?: string; sourceUrl?: str
     available: true,
   };
   mediaStore.set(item.id, { file, url, thumb });
+  queueProxy(item);
   return { item, thumb };
 }
 

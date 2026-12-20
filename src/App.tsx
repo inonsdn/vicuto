@@ -42,7 +42,7 @@ import { Timeline } from './components/Timeline';
 import { AudioUrlDialog } from './components/AudioUrlDialog';
 import { ExportDialog } from './components/ExportDialog';
 import { ProjectSettingsDialog } from './components/ProjectSettingsDialog';
-import { DEFAULT_PROJECT_SETTINGS, previewSize, settingsOf } from './lib/projectSettings';
+import { DEFAULT_PROJECT_SETTINGS, previewSize, settingsOf, type PreviewQuality } from './lib/projectSettings';
 import { IBack, IDownload, IFwd, ILogo, IPause, IPlay, IRedo, IToStart, IUndo, IWarn } from './components/Icons';
 
 /** Zoom levels in percent; 100 % = 14 px per second. */
@@ -64,7 +64,8 @@ export default function App() {
   const [hist, dispatch] = useReducer(historyReducer, { doc: saved?.doc ?? EMPTY, past: [], future: [] });
   const doc = hist.doc;
   const projectSettings = useMemo(() => settingsOf(doc.settings), [doc.settings]);
-  const { w: previewW, h: previewH } = previewSize(projectSettings);
+  const [previewQuality, setPreviewQuality] = useState<PreviewQuality>('full');
+  const { w: previewW, h: previewH } = previewSize(projectSettings, previewQuality);
   const [media, setMedia] = useState<MediaItem[]>(saved?.media ?? []);
   const [name, setName] = useState(saved?.name ?? 'Untitled project');
   const [selected, setSelected] = useState<string | null>(null);
@@ -125,8 +126,8 @@ export default function App() {
     return () => e.destroy();
   }, []);
   useEffect(() => {
-    engine.current?.setData(doc.clips, media, length, doc.tracks, projectSettings);
-  }, [doc.clips, doc.tracks, media, length, mediaVersion, projectSettings]);
+    engine.current?.setData(doc.clips, media, length, doc.tracks, projectSettings, previewQuality);
+  }, [doc.clips, doc.tracks, media, length, mediaVersion, projectSettings, previewQuality]);
 
   const seek = useCallback(
     (t: number) => {
@@ -529,7 +530,7 @@ export default function App() {
         <section aria-label="Preview" className="preview">
           <div className="screen" style={{ aspectRatio: `${projectSettings.width} / ${projectSettings.height}`, maxWidth: Math.min(640, 480 * projectSettings.width / projectSettings.height) }}>
             <canvas ref={canvasRef} width={previewW} height={previewH} data-testid="preview-canvas" />
-            <PreviewOverlay doc={doc} playhead={playhead} media={mediaMap} selected={selected} onSelect={setSelected} onLive={live} onCommit={commit} />
+            <PreviewOverlay doc={doc} playhead={playhead} media={mediaMap} selected={selected} quality={previewQuality} onSelect={setSelected} onLive={live} onCommit={commit} />
             {top && !mediaMap.get(top.mediaId)?.available && (
               <span className="nothing">{mediaMap.get(top.mediaId)?.name ?? 'This file'} is missing. Import it again to see it.</span>
             )}
@@ -540,6 +541,16 @@ export default function App() {
             <span className="badge" style={{ right: 10 }}>
               {projectSettings.width}×{projectSettings.height} · {projectSettings.fps}fps
             </span>
+          </div>
+          <div className="preview-quality">
+            <label htmlFor="preview-quality">Preview quality</label>
+            <select id="preview-quality" className="sel" value={previewQuality} onChange={(e) => setPreviewQuality(e.target.value as PreviewQuality)}>
+              <option value="full">Full</option>
+              <option value="half">Half</option>
+              <option value="quarter">Quarter</option>
+            </select>
+            <span className="sub tc" data-testid="preview-resolution">{previewW}×{previewH}</span>
+            {top && previewQuality !== 'full' && mediaStore.get(top.mediaId)?.proxy && <span className="sub" data-testid="using-proxy">Proxy preview</span>}
           </div>
           <div className="transport">
             <span className="tc" style={{ fontSize: 13, minWidth: 150 }} data-testid="timecode">
