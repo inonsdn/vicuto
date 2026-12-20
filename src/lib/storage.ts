@@ -1,4 +1,5 @@
 import type { Doc, MediaItem, Track } from '../types';
+import { normalizeTransitions } from './transitions';
 import { initialTracks } from '../types';
 
 const KEY = 'cutline.project.v2';
@@ -31,7 +32,7 @@ export function parseProject(raw: string, legacy = false): Saved | null {
     if (!validTracks(tracks)) return null;
     const ids = new Set(tracks.map((t) => t.id));
     if (p.doc.clips.some((c) => !ids.has(c.track))) return null;
-    return { ...p, doc: { ...p.doc, tracks }, media: p.media.map((m) => ({ ...m, available: false })) };
+    return { ...p, doc: normalizeTransitions({ ...p.doc, tracks }), media: p.media.map((m) => ({ ...m, available: false })) };
   } catch {
     return null;
   }

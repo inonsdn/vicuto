@@ -1,4 +1,5 @@
 import type { Doc } from '../types';
+import { normalizeTransitions } from '../lib/transitions';
 
 export interface History {
   doc: Doc;
@@ -19,8 +20,8 @@ export function historyReducer(h: History, a: HistoryAction): History {
   switch (a.type) {
     case 'commit': {
       const before = a.base ?? h.doc;
-      if (before === a.doc) return a.base ? { ...h, doc: a.doc } : h;
-      return { doc: a.doc, past: [...h.past, before].slice(-LIMIT), future: [] };
+      if (before === a.doc) return a.base ? { ...h, doc: normalizeTransitions(a.doc) } : h;
+      return { doc: normalizeTransitions(a.doc), past: [...h.past, before].slice(-LIMIT), future: [] };
     }
     case 'live':
       return { ...h, doc: a.doc };

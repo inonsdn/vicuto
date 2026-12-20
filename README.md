@@ -48,3 +48,9 @@ The built `dist/` folder is a static site that can be hosted anywhere (GitHub Pa
 - `src/engine/export.ts` – MP4 export (frame-accurate decode, mixing, encoding)
 - `src/lib/urlAudio.ts`, `src/lib/audio.ts`, `src/lib/wav.ts` – URL import and WAV conversion
 - `src/components/*` – UI (source bin, preview, clip panel, timeline, dialogs)
+
+### Clip transitions
+
+Select a clip with an adjacent clip on the same track. Choose Cross-dissolve, Dip to black/white, a directional wipe, Slide or Zoom in the transition controls (audio tracks offer audio crossfade). Set the duration or drag the right edge of the transition marker. To remove it, choose None. The marker also supports arrow-key resizing. Undo/redo and project saves include transitions. Locked tracks cannot be edited.
+
+Transitions are centered on the cut and limited by both clip durations; clips retain their timeline positions. Available source handles extend the footage into the overlap. With no source handle, a continuous slowed edge sample supplies the overlap (linked audio follows this time mapping, so its pitch can change). All transition kinds crossfade linked audio; preview and export use the same mapping, compositor and gain ramps.

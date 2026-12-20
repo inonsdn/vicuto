@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Clip, MediaItem, Range, Track } from '../types';
+import type { Clip, MediaItem, Range, Track, Transition } from '../types';
 import { estimateMB, RES, type Quality, type Res } from '../engine/exportOptions';
 import { fmtPrecise } from '../lib/time';
-import { clipEnd, contentEnd, neededMediaIds } from '../lib/timeline';
+import { contentEnd, neededMediaIds } from '../lib/timeline';
+import { intersectsRange, transitionWindows } from '../lib/transitions';
 import { Dialog } from './Dialog';
 import { ICheck, IDownload } from './Icons';
 
 interface Props {
   clips: Clip[];
   tracks: Track[];
+  transitions?: Transition[];
   media: MediaItem[];
   length: number;
   range: Range | null;
@@ -36,7 +38,7 @@ function Opts<T extends string | number>({ label, value, options, onPick }: { la
   );
 }
 
-export function ExportDialog({ clips, tracks, media, length, range, projectName, onClose }: Props) {
+export function ExportDialog({ clips, tracks, transitions, media, length, range, projectName, onClose }: Props) {
   const [name, setName] = useState(projectName.replace(/[\\/:*?"<>|]+/g, '_') || 'export');
   const [scope, setScope] = useState<'all' | 'range'>(range ? 'range' : 'all');
   const [res, setRes] = useState<Res>('1080');
@@ -54,7 +56,7 @@ export function ExportDialog({ clips, tracks, media, length, range, projectName,
   const from = scope === 'range' && range ? range.a : 0;
   const to = scope === 'range' && range ? range.b : Math.max(length, contentEnd(clips));
   const span = to - from;
-  const needed = neededMediaIds(clips.filter((c) => clipEnd(c) > from && c.start < to), tracks, media);
+  const needed = neededMediaIds(clips.filter((c) => intersectsRange(c,transitionWindows(clips,transitions),from,to)), tracks, media);
   const missing = media.filter((m) => !m.available && needed.has(m.id));
 
   async function start() {
@@ -66,6 +68,7 @@ export function ExportDialog({ clips, tracks, media, length, range, projectName,
       const { blob, videoCodec } = await exportMp4({
         clips,
         tracks,
+        transitions,
         media,
         from,
         to,
