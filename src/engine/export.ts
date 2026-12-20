@@ -15,15 +15,18 @@ import {
   type WrappedCanvas,
 } from 'mediabunny';
 import { registerAacEncoder } from '@mediabunny/aac-encoder';
-import type { Clip, MediaItem, Track } from '../types';
-import { audibleClips, clipEnd, neededMediaIds, visualClips } from '../lib/timeline';
+import type { Clip, MediaItem, ProjectSettings, Track } from '../types';
+import { audibleClips, clipEnd, clipSourceTime, clipSpeed, neededMediaIds, visualClips } from '../lib/timeline';
 import { ensureAudio } from '../lib/media';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
 
-import { AUDIO_BPS, videoBitrate, type Quality, type Res, RES } from './exportOptions';
+import { AUDIO_BPS, videoBitrate, type Quality, type Res, exportDimensions } from './exportOptions';
+
+import { settingsOf } from '../lib/projectSettings';
 
 export interface ExportOptions {
+  settings?: ProjectSettings;
   clips: Clip[];
   tracks: Track[];
   media: MediaItem[];
@@ -50,14 +53,16 @@ export async function mixAudio(clips: Clip[], t0: number, t1: number): Promise<A
     const s = Math.max(t0, c.start);
     const e = Math.min(t1, clipEnd(c));
     if (e <= s) continue;
-    const offset = c.in + (s - c.start);
+    const offset = clipSourceTime(c, s);
+    const speed = clipSpeed(c);
     if (offset >= buf.duration) continue;
     const src = ctx.createBufferSource();
     src.buffer = buf;
+    src.playbackRate.value = speed;
     const gain = ctx.createGain();
     gain.gain.value = dbToGain(c.volumeDb);
     src.connect(gain).connect(ctx.destination);
-    src.start(s - t0, offset, e - s);
+    src.start(s - t0, offset, Math.min(buf.duration - offset, (e - s) * speed));
   }
   return await ctx.startRendering();
 }
@@ -72,7 +77,8 @@ function ensureAac() {
 
 /** Renders the timeline between `from` and `to` to an MP4 (H.264 + AAC when the browser can). */
 export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCodec: string }> {
-  const { w: W, h: H } = RES[o.res];
+  const settings = settingsOf(o.settings);
+  const { w: W, h: H } = exportDimensions(o.res, settings);
   const duration = o.to - o.from;
   const frames = Math.max(1, Math.round(duration * o.fps));
   const mediaById = new Map(o.media.map((m) => [m.id, m]));
@@ -105,7 +111,7 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
     return c.start <= t + 1e-9 && t < clipEnd(c) - 1e-9;
   };
   const visuals = visualClips(inScope, o.tracks);
-  const vclips = visuals.filter((c) => !c.text);
+  const vclips = visuals.filter((c) => !c.text && !c.still);
   await Promise.all(visuals.filter((c) => c.text).map((c) => loadFont(textOf(c.text))));
   // A frame reader (decoder) is opened when its clip's first frame comes up and closed after its last one,
   // so a clip used many times never holds many decoders at once.
@@ -135,7 +141,7 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
       const origin = mediaById.get(c.mediaId)?.origin ?? Math.max(0, await input.getFirstTimestamp());
       const [lo, hi] = frameRange.get(c.id)!;
       const times: number[] = [];
-      for (let i = lo; i <= hi; i++) if (inRange(c, i)) times.push(origin + c.in + (o.from + i / o.fps - c.start));
+      for (let i = lo; i <= hi; i++) if (inRange(c, i)) times.push(origin + Math.max(c.in, clipSourceTime(c, o.from + i / o.fps)));
       // decode at the size the clip will be drawn at (bigger when scaled up, never above the file's own size)
       const sw = await track.getDisplayWidth();
       const sh = await track.getDisplayHeight();
@@ -171,12 +177,18 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
       if (o.signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
       const t = o.from + i / o.fps;
       await pumpAudio(t + AUDIO_CHUNK);
-      g.fillStyle = '#000';
+      g.fillStyle = settings.background;
       g.fillRect(0, 0, W, H);
       for (const c of visuals) {
         if (!inRange(c, i)) continue;
         if (c.text) {
           drawText(g, c.text, t - c.start, clipEnd(c) - c.start, W, H);
+          continue;
+        }
+        if (c.still) {
+          const image = mediaStore.get(c.mediaId)?.image;
+          if (!image) throw new Error(`Cannot read the image ${mediaById.get(c.mediaId)?.name ?? 'file'}.`);
+          drawClip(g, image, image.width, image.height, W, H, c.tf);
           continue;
         }
         let r = readers.get(c.id);

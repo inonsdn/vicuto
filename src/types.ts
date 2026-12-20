@@ -1,6 +1,9 @@
-export type MediaKind = 'video' | 'audio';
+export type MediaKind = 'video' | 'audio' | 'image';
 export type TrackId = string;
-export type TrackKind = MediaKind | 'text';
+export type TrackKind = Exclude<MediaKind, 'image'> | 'text';
+
+/** Still images are visual media placed on ordinary video tracks. */
+export const mediaTrackKind = (kind: MediaKind): TrackKind => kind === 'image' ? 'video' : kind;
 
 export interface Track {
   id: TrackId;
@@ -19,7 +22,7 @@ export interface MediaItem {
   id: string;
   name: string;
   kind: MediaKind;
-  /** Seconds. */
+  /** Seconds, or the default insertion length for a timeless image. */
   duration: number;
   /**
    * The file's first timestamp in seconds (0 for most files; phones, cameras and cut files can start later).
@@ -51,11 +54,15 @@ export interface Clip {
   in: number;
   /** Source out point, seconds. */
   out: number;
+  /** Constant playback rate (0.25..4); absent on legacy projects means 1. Source in/out are unchanged. */
+  speed?: number;
   /** Volume in dB, -30..+12. */
   volumeDb: number;
   muted: boolean;
   /** Size, position, crop and opacity of a video clip (missing = defaults). */
   tf?: Transform;
+  /** A timeless image with virtual in/out points (not bounded by a media duration). */
+  still?: true;
   /** Audio/video pieces selected and moved as a linked pair. */
   linkId?: string;
   /** The audio has been separated; this clip contributes only picture. */
@@ -154,8 +161,21 @@ export interface Range {
   b: number;
 }
 
+export type ProjectAspect = '16:9' | '9:16' | '1:1' | '4:5' | '21:9' | 'custom';
+
+export interface ProjectSettings {
+  aspect: ProjectAspect;
+  /** Project/master dimensions in pixels; preset dimensions are canonical. */
+  width: number;
+  height: number;
+  background: string;
+  fps: number;
+}
+
 /** The part of the project that undo / redo covers. */
 export interface Doc {
+  /** Absent on old documents; settingsOf supplies the default. */
+  settings?: ProjectSettings;
   /** Top-most layer first (also the order shown in the timeline). */
   tracks: Track[];
   clips: Clip[];

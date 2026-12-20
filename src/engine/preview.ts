@@ -1,9 +1,11 @@
-import type { Clip, MediaItem, Track } from '../types';
-import { audibleClips, clipEnd, clipsAt, visualClips } from '../lib/timeline';
+import type { Clip, MediaItem, ProjectSettings, Track } from '../types';
+import { audibleClips, clipEnd, clipsAt, clipSourceTime, clipSpeed, visualClips } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
+import { pitchPreservedPreviewBuffer } from '../lib/speedAudio';
 import { DecodedSource } from './decodedSource';
 import { drawClip } from './compose';
+import { settingsOf } from '../lib/projectSettings';
 import { drawText, fontReady, loadFont, textOf } from './text';
 
 interface SeekInfo {
@@ -42,6 +44,7 @@ export class PreviewEngine {
   private raf = 0;
   private time = 0;
   private length = 10;
+  private settings = settingsOf();
   onTime: (t: number) => void = () => {};
   onEnded: () => void = () => {};
 
@@ -55,11 +58,12 @@ export class PreviewEngine {
   /** What the audio schedule depends on (not volume, which is changed in place). */
   private scheduleKey(clips: Clip[]) {
     return clips
-      .map((c) => `${c.id}:${c.mediaId}:${c.start}:${c.in}:${c.out}:${c.muted}:${mediaStore.get(c.mediaId)?.audio ? 1 : 0}`)
+      .map((c) => `${c.id}:${c.mediaId}:${c.start}:${c.in}:${c.out}:${clipSpeed(c)}:${c.muted}:${mediaStore.get(c.mediaId)?.audio ? 1 : 0}`)
       .join('|');
   }
 
-  setData(clips: Clip[], media: MediaItem[], length: number, tracks: Track[]) {
+  setData(clips: Clip[], media: MediaItem[], length: number, tracks: Track[], settings?: ProjectSettings) {
+    this.settings = settingsOf(settings);
     this.visuals = visualClips(clips, tracks);
     this.audible = audibleClips(clips, tracks);
     this.media = new Map(media.map((m) => [m.id, m]));
@@ -127,6 +131,8 @@ export class PreviewEngine {
     this.startCtx = this.ctx.currentTime;
     this.startPerf = performance.now();
     this.restartAudio();
+    let lastFrame = -1;
+    let lastFps = this.settings.fps;
     const tick = () => {
       if (!this.playing) return;
       let t = this.currentTime();
@@ -139,7 +145,14 @@ export class PreviewEngine {
         return;
       }
       this.time = t;
-      this.draw(t);
+      // Sample the project at its chosen frame rate, while the audio clock drives transport.
+      const fps = this.settings.fps;
+      const frame = Math.floor(t * fps + 1e-9);
+      if (frame !== lastFrame || fps !== lastFps) {
+        lastFrame = frame;
+        lastFps = fps;
+        this.draw(frame / fps);
+      }
       // the rest of the page only needs ~30 updates a second; the preview itself draws every frame
       const now = performance.now();
       if (now - this.lastUi > 33) {
@@ -183,27 +196,34 @@ export class PreviewEngine {
     const ctx = this.ctx;
     if (!ctx) return;
     const t = this.currentTime();
+    // Prepare bounded pitch-preserved preview buffers before starting the new clock.
+    const sounds = this.audible.flatMap((c) => {
+      if (clipEnd(c) <= t) return [];
+      const source = mediaStore.get(c.mediaId)?.audio;
+      if (!source) return [];
+      const rate = clipSpeed(c);
+      // Far-future clips use normal rate scheduling rather than delaying play for a stretch.
+      const stretched = c.start < t + 2 ? pitchPreservedPreviewBuffer(source, c.in, c.out, rate, ctx) : null;
+      return [{ c, buffer: stretched ?? source, rate: stretched ? 1 : rate, stretched: !!stretched }];
+    });
     const now = ctx.currentTime;
     // keep the clock in step with the new schedule
     this.startT = t;
     this.startCtx = now;
     this.startPerf = performance.now();
     this.audioKey = this.scheduleKey(this.audible);
-    for (const c of this.audible) {
+    for (const { c, buffer, rate, stretched } of sounds) {
       const end = clipEnd(c);
-      if (end <= t) continue;
-      const m = this.media.get(c.mediaId);
-      const buf = m && mediaStore.get(m.id)?.audio;
-      if (!buf) continue;
       const from = Math.max(t, c.start);
-      const offset = c.in + (from - c.start);
-      if (offset >= buf.duration) continue;
+      const offset = stretched ? from - c.start : clipSourceTime(c, from);
+      if (offset >= buffer.duration) continue;
       const src = ctx.createBufferSource();
-      src.buffer = buf;
+      src.buffer = buffer;
+      src.playbackRate.value = rate;
       const gain = ctx.createGain();
       gain.gain.value = dbToGain(c.volumeDb);
       src.connect(gain).connect(ctx.destination);
-      src.start(now + (from - t), offset, end - from);
+      src.start(now + (from - t), offset, Math.min(buffer.duration - offset, (end - from) * rate));
       this.sources.push(src);
       this.gains.set(c.id, gain);
     }
@@ -216,6 +236,7 @@ export class PreviewEngine {
     if (!el) {
       el = document.createElement('video');
       el.muted = true;
+      el.preservesPitch = true;
       el.playsInline = true;
       el.preload = 'auto';
       el.crossOrigin = 'anonymous';
@@ -259,9 +280,9 @@ export class PreviewEngine {
     const { g, canvas } = this;
     const W = canvas.width;
     const H = canvas.height;
-    const vclips = this.visuals.filter((c) => !c.text);
+    const vclips = this.visuals.filter((c) => !c.text && !c.still);
     const visible = clipsAt(this.visuals, t);
-    const active = visible.filter((c) => !c.text);
+    const active = visible.filter((c) => !c.text && !c.still);
     const activeIds = new Set(active.map((c) => c.id));
     // get the next clips ready so cuts don't flash black; free elements far from the playhead
     const soon = new Set<string>();
@@ -283,7 +304,7 @@ export class PreviewEngine {
     const layers = active.map((c) => {
       const dec = this.decoded.get(c.mediaId);
       if (dec) {
-        dec.request(this.origin(c) + c.in + (t - c.start), this.playing);
+        dec.request(this.origin(c) + clipSourceTime(c, t), this.playing);
         return { c, dec, el: null };
       }
       return { c, dec: null, el: this.videoFor(c) };
@@ -301,10 +322,15 @@ export class PreviewEngine {
       }
       return;
     }
-    g.fillStyle = '#000';
+    g.fillStyle = this.settings.background;
     g.fillRect(0, 0, W, H);
     const byId = new Map(layers.map((layer) => [layer.c.id, layer] as const));
     for (const c of visible) {
+      if (c.still) {
+        const image = mediaStore.get(c.mediaId)?.image;
+        if (image) drawClip(g, image, image.width, image.height, W, H, c.tf);
+        continue;
+      }
       if (!c.text) {
         const layer = byId.get(c.id);
         if (layer?.dec?.frame) {
@@ -353,31 +379,35 @@ export class PreviewEngine {
 
   private sync(c: Clip, el: HTMLVideoElement, t: number) {
     {
-      const target = this.origin(c) + c.in + (t - c.start);
+      const target = Math.max(this.origin(c) + c.in, this.origin(c) + clipSourceTime(c, t));
+      const rate = clipSpeed(c);
       if (this.playing) {
         const info = this.seekInfo.get(el) ?? { at: 0, latency: 0.15, started: 0 };
         this.seekInfo.set(el, info);
         const now = performance.now();
-        if (el.paused) {
+        const seekAhead = () => Math.min(this.origin(c) + c.out - 0.001, target + info.latency * rate);
+        const rateChanged = el.dataset.rate !== String(rate);
+        el.dataset.rate = String(rate);
+        if (el.paused || rateChanged) {
           if (Math.abs(el.currentTime - target) > 0.05 && !el.seeking) {
-            el.currentTime = target + info.latency;
+            el.currentTime = Math.max(target, seekAhead());
             info.at = now;
           }
           el.play().catch(() => {});
-          el.playbackRate = 1;
+          el.playbackRate = rate;
         } else if (!el.seeking) {
           // Small differences are smoothed by playing a little faster or slower. Only a big one
           // jumps, and then ahead by the time a jump takes, so slow-to-seek footage catches up
           // instead of jumping again and again.
           const drift = target - el.currentTime;
           if (Math.abs(drift) > 1 && now - info.at > 1500) {
-            el.currentTime = target + info.latency;
+            el.currentTime = Math.max(target, seekAhead());
             info.at = now;
-            el.playbackRate = 1;
+            el.playbackRate = rate;
           } else if (Math.abs(drift) > 0.04) {
-            el.playbackRate = Math.max(0.75, Math.min(1.5, 1 + drift));
+            el.playbackRate = rate * Math.max(0.75, Math.min(1.5, 1 + drift / rate));
           } else {
-            el.playbackRate = 1;
+            el.playbackRate = rate;
           }
         }
       } else {

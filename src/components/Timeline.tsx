@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Clip, Doc, MediaItem, Track, TrackId, TrackKind } from '../types';
+import { mediaTrackKind } from '../types';
 import { MIN_CLIP, addTrack, getTrack, isLocked, removeTrack, reorderTrack, updateTrack, clipEnd, clipLen, makeRange, snap, snapMove, snapPoints, tracksBetween, updateClip, type Cut } from '../lib/timeline';
 import { canLink, expandSelection, moveSelection, rollTrim, slipTrim, sourceLimit, trimLinked, type DropMode, type EditTool } from '../lib/editing';
 import { mediaStore } from '../lib/mediaStore';
@@ -609,7 +610,7 @@ export function Timeline(p: Props) {
                   }}
                   onDragOver={(e) => {
                     const m = dragState.media;
-                    if (m && m.kind === tr.kind && !tr.locked) {
+                    if (m && mediaTrackKind(m.kind) === tr.kind && !tr.locked) {
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'copy';
                       if (dropTrack !== tr.id) setDropTrack(tr.id);
@@ -619,7 +620,7 @@ export function Timeline(p: Props) {
                   onDrop={(e) => {
                     const m = dragState.media;
                     setDropTrack(null);
-                    if (!m || m.kind !== tr.kind || tr.locked) return;
+                    if (!m || mediaTrackKind(m.kind) !== tr.kind || tr.locked) return;
                     e.preventDefault();
                     let t = Math.max(0, xToT(e.clientX, e.currentTarget));
                     if (snapOn) t = snap(t, points(null), thr);

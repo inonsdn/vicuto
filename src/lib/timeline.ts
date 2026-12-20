@@ -1,8 +1,9 @@
 import type { Clip, Doc, MediaItem, Range, TextStyle, Track, TrackId, TrackKind } from '../types';
-import { DEFAULT_TEXT } from '../types';
+import { DEFAULT_TEXT, mediaTrackKind } from '../types';
 
 export const MIN_CLIP = 0.1;
 export const MIN_TIMELINE = 10;
+export const STILL_LEN = 5;
 
 let counter = 0;
 export const uid = (p: string) => `${p}${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -63,7 +64,7 @@ export function visualClips(clips: Clip[], tracks: readonly Track[]): Clip[] {
 export function audibleClips(clips: Clip[], tracks: readonly Track[]): Clip[] {
   const solo = tracks.some((t) => t.kind !== 'text' && t.solo);
   const audible = new Set(tracks.filter((t) => t.kind !== 'text' && !t.muted && (!solo || t.solo)).map((t) => t.id));
-  return clips.filter((c) => !c.muted && !c.audioDetached && audible.has(c.track));
+  return clips.filter((c) => !c.still && !c.muted && !c.audioDetached && audible.has(c.track));
 }
 
 export function neededMediaIds(clips: Clip[], tracks: readonly Track[], media: MediaItem[]): Set<string> {
@@ -74,7 +75,13 @@ export function neededMediaIds(clips: Clip[], tracks: readonly Track[], media: M
   ]);
 }
 
-export const clipLen = (c: Clip) => c.out - c.in;
+export const MIN_SPEED = 0.25;
+export const MAX_SPEED = 4;
+export const clipSpeed = (c: Clip) => !c.text && !c.still && typeof c.speed === 'number' && Number.isFinite(c.speed)
+  ? Math.min(MAX_SPEED, Math.max(MIN_SPEED, c.speed)) : 1;
+/** Map an absolute timeline time to relative source seconds (before adding the file timestamp origin). */
+export const clipSourceTime = (c: Clip, t: number) => c.in + (t - c.start) * clipSpeed(c);
+export const clipLen = (c: Clip) => (c.out - c.in) / clipSpeed(c);
 export const clipEnd = (c: Clip) => c.start + clipLen(c);
 
 export function contentEnd(clips: Clip[]): number {
@@ -146,7 +153,8 @@ export function freeSlot(clips: Clip[], track: TrackId, len: number, desired: nu
 }
 
 export function makeClip(media: MediaItem, track: TrackId, start: number): Clip {
-  return { id: uid('c'), mediaId: media.id, track, start, in: 0, out: media.duration, volumeDb: 0, muted: false };
+  const still = media.kind === 'image';
+  return { id: uid('c'), mediaId: media.id, track, start, in: 0, out: still ? STILL_LEN : media.duration, volumeDb: 0, muted: false, ...(still ? { still: true as const } : {}) };
 }
 
 /** Picks the track a media item goes to when added with "+". */
@@ -159,13 +167,13 @@ export function defaultTrack(doc: Doc, kind: TrackKind): TrackId {
 }
 
 export function addClip(doc: Doc, media: MediaItem, track?: TrackId, at?: number): { doc: Doc; id: string } {
-  const t = track ?? defaultTrack(doc, media.kind);
-  if (getTrack(doc, t)?.kind !== media.kind) throw new Error(`Cannot put ${media.kind} on that track.`);
+  const kind = mediaTrackKind(media.kind);
+  const t = track ?? defaultTrack(doc, kind);
+  if (getTrack(doc, t)?.kind !== kind) throw new Error(`Cannot put ${media.kind} on that track.`);
   if (isLocked(doc, t)) throw new Error('Unlock the track first.');
-  const len = media.duration;
   const desired = at ?? trackEnd(doc.clips, t);
   const clip = makeClip(media, t, 0);
-  clip.start = freeSlot(doc.clips, t, len, Math.max(0, desired));
+  clip.start = freeSlot(doc.clips, t, clipLen(clip), Math.max(0, desired));
   return { doc: normalize({ ...doc, clips: [...doc.clips, clip] }), id: clip.id };
 }
 
@@ -209,12 +217,15 @@ export function trimStart(doc: Doc, id: string, newStart: number): Doc {
   const c = doc.clips.find((x) => x.id === id);
   if (!c || isLocked(doc, c.track)) return doc;
   const { prevEnd } = neighbours(doc, c);
-  const lo = Math.max(prevEnd, c.start - c.in, 0);
-  const hi = clipEnd(c) - MIN_CLIP;
+  const rate = clipSpeed(c);
+  const lo = Math.max(prevEnd, c.still ? 0 : c.start - c.in / rate, 0);
+  const hi = clipEnd(c) - Math.min(MIN_CLIP, clipLen(c));
   const s = Math.min(Math.max(newStart, lo), hi);
   const delta = s - c.start;
   if (Math.abs(delta) < 1e-9) return doc;
-  return replace(doc, { ...c, start: s, in: c.in + delta });
+  // A still's virtual time has no source boundary; rebase it if extending beyond zero.
+  if (c.still && c.in + delta < 0) return replace(doc, { ...c, start: s, in: 0, out: clipEnd(c) - s });
+  return replace(doc, { ...c, start: s, in: Math.max(0, c.in + delta * rate) });
 }
 
 /** Moves the clip's right edge to `newEnd` (trims or extends the end). */
@@ -222,10 +233,10 @@ export function trimEnd(doc: Doc, id: string, newEnd: number, mediaDuration: num
   const c = doc.clips.find((x) => x.id === id);
   if (!c || isLocked(doc, c.track)) return doc;
   const { nextStart } = neighbours(doc, c);
-  const lo = c.start + MIN_CLIP;
-  const hi = Math.min(nextStart, c.start + (mediaDuration - c.in));
+  const lo = c.start + Math.min(MIN_CLIP, clipLen(c));
+  const hi = Math.min(nextStart, c.still ? Infinity : c.start + (mediaDuration - c.in) / clipSpeed(c));
   const e = Math.min(Math.max(newEnd, lo), hi);
-  const out = c.in + (e - c.start);
+  const out = c.still ? clipSourceTime(c, e) : Math.min(mediaDuration, clipSourceTime(c, e));
   if (Math.abs(out - c.out) < 1e-9) return doc;
   return replace(doc, { ...c, out });
 }
@@ -233,7 +244,7 @@ export function trimEnd(doc: Doc, id: string, newEnd: number, mediaDuration: num
 export function splitClip(doc: Doc, id: string, t: number): { doc: Doc; rightId: string | null } {
   const c = doc.clips.find((x) => x.id === id);
   if (!c || isLocked(doc, c.track) || t < c.start + MIN_CLIP - 1e-9 || t > clipEnd(c) - MIN_CLIP + 1e-9) return { doc, rightId: null };
-  const cut = c.in + (t - c.start);
+  const cut = clipSourceTime(c, t);
   const left: Clip = { ...c, out: cut };
   const right: Clip = { ...c, id: uid('c'), start: t, in: cut };
   const clips = doc.clips.flatMap((x) => (x.id === id ? [left, right] : [x]));
@@ -244,9 +255,9 @@ export function splitClip(doc: Doc, id: string, t: number): { doc: Doc; rightId:
 export function clampToSource(doc: Doc, mediaId: string, duration: number): Doc {
   let changed = false;
   const clips = doc.clips.flatMap((c) => {
-    if (c.mediaId !== mediaId || c.out <= duration + 1e-6) return [c];
+    if (c.mediaId !== mediaId || c.still || c.out <= duration + 1e-6) return [c];
     changed = true;
-    if (c.in >= duration - MIN_CLIP) return [];
+    if (c.in >= duration - Math.min(MIN_CLIP, clipLen(c)) * clipSpeed(c)) return [];
     return [{ ...c, out: duration }];
   });
   return changed ? { ...doc, clips } : doc;
@@ -255,6 +266,27 @@ export function clampToSource(doc: Doc, mediaId: string, duration: number): Doc 
 export function removeClip(doc: Doc, id: string): Doc {
   const c = doc.clips.find((x) => x.id === id);
   return !c || isLocked(doc, c.track) ? doc : { ...doc, clips: doc.clips.filter((c) => c.id !== id) };
+}
+
+/** Changes playback rate without altering source points or the clip's left edge.
+ * Slowing down only pushes later clips forward where required to prevent same-track overlaps.
+ * Speeding up leaves the gap, just like trimming.
+ */
+export function setClipSpeed(doc: Doc, id: string, requested: number): Doc {
+  const c = doc.clips.find((x) => x.id === id);
+  if (!c || c.text || c.still || isLocked(doc, c.track) || !Number.isFinite(requested)) return doc;
+  const speed = Math.round(Math.min(MAX_SPEED, Math.max(MIN_SPEED, requested)) * 100) / 100;
+  if (Math.abs(speed - clipSpeed(c)) < 1e-9) return doc;
+  const edited: Clip = { ...c, speed };
+  const changed = new Map<string, Clip>([[id, edited]]);
+  let end = clipEnd(edited);
+  for (const next of trackClips(doc.clips, c.track, id)) {
+    if (next.start < c.start) continue;
+    const start = Math.max(end, next.start);
+    if (start > next.start + 1e-9) changed.set(next.id, { ...next, start });
+    end = start + clipLen(next);
+  }
+  return normalize({ ...doc, clips: doc.clips.map((item) => changed.get(item.id) ?? item) });
 }
 
 export function updateClip(doc: Doc, id: string, patch: Partial<Pick<Clip, 'volumeDb' | 'muted' | 'tf'>>): Doc {
@@ -349,8 +381,8 @@ export function removeRange(doc: Doc, tracks: TrackId[], a: number, b: number): 
     if (isLocked(doc, c.track) || !tracks.includes(c.track) || e <= lo + 1e-9 || s >= hi - 1e-9) return [c];
     changed = true;
     const out: Clip[] = [];
-    if (lo - s >= CRUMB) out.push({ ...c, out: c.in + (lo - s) });
-    if (e - hi >= CRUMB) out.push({ ...c, id: out.length ? uid('c') : c.id, start: hi, in: c.in + (hi - s) });
+    if (lo - s >= CRUMB) out.push({ ...c, out: clipSourceTime(c, lo) });
+    if (e - hi >= CRUMB) out.push({ ...c, id: out.length ? uid('c') : c.id, start: hi, in: clipSourceTime(c, hi) });
     return out;
   });
   return changed ? { ...doc, clips } : doc;

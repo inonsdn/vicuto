@@ -1,9 +1,9 @@
 import type { Clip, Doc, MediaItem, TrackId } from '../types';
-import { addClip, addTrack, clipEnd, clipLen, getTrack, isLocked, MIN_CLIP, normalize, removeRange, splitClip, trackClips, trimEnd, trimStart, uid } from './timeline';
+import { addClip, addTrack, clipEnd, clipLen, clipSpeed, setClipSpeed, getTrack, isLocked, MIN_CLIP, normalize, removeRange, splitClip, trackClips, trimEnd, trimStart, uid } from './timeline';
 
 const EPS = 1e-8;
-const rate = (c: Clip) => (c as Clip & { speed?: number }).speed ?? 1;
-const still = (c: Clip) => !!(c as Clip & { still?: boolean }).still;
+const rate = clipSpeed;
+const still = (c: Clip) => !!c.still;
 export type DropMode = 'fit' | 'insert' | 'overwrite';
 export type EditTool = 'select' | 'range' | 'roll' | 'slip';
 type Duration = (c: Clip) => number;
@@ -178,4 +178,14 @@ export function unlinkSelection(doc:Doc,ids:readonly string[]):Doc{
   const selected=new Set(expandSelection(doc,ids));
   if(doc.clips.some(c=>selected.has(c.id)&&isLocked(doc,c.track))||!doc.clips.some(c=>selected.has(c.id)&&c.linkId))return doc;
   return{...doc,clips:doc.clips.map(c=>selected.has(c.id)&&c.linkId?{...c,linkId:undefined}:c)};
+}
+
+/** Speed changes maintain linked media synchronization and do not ripple one half of other pairs. */
+export function setLinkedSpeed(doc:Doc,id:string,rate:number):Doc{
+  const c=doc.clips.find(x=>x.id===id);
+  if(!c||!editable(doc,c))return doc;
+  const all=group(doc,c);
+  if(all.some(x=>x.still||x.text))return doc;
+  const next=all.reduce((d,x)=>setClipSpeed(d,x.id,rate),doc);
+  return preservesLinkOffsets(doc,next.clips)?next:doc;
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { initialTracks, type Clip, type Doc, type MediaItem } from '../../src/types';
 import { audibleClips, clipEnd, clipLen } from '../../src/lib/timeline';
-import { bladeAt, closeGap, deleteSelection, dropMedia, editRange, expandSelection, linkSelection, moveSelection, rollTrim, separateAudio, slipTrim, trimLinked, unlinkSelection } from '../../src/lib/editing';
+import { bladeAt, closeGap, deleteSelection, dropMedia, editRange, expandSelection, linkSelection, moveSelection, rollTrim, separateAudio, setLinkedSpeed, slipTrim, trimLinked, unlinkSelection } from '../../src/lib/editing';
 
 const clip=(id:string,start:number,track='V1',inPoint=0,len=4):Clip=>({id,mediaId:'source',track,start,in:inPoint,out:inPoint+len,volumeDb:0,muted:false});
 const doc=(...clips:Clip[]):Doc=>({tracks:initialTracks(),clips,length:60,range:null});
@@ -97,6 +97,12 @@ describe('timeline editing',()=>{
     expect(deleteSelection(moved,['a']).clips).toHaveLength(0);
     moved.tracks.find(t=>t.id==='A1')!.locked=true;
     expect(deleteSelection(moved,['a'])).toBe(moved);
+  });
+  it('changes linked playback speed while retaining sync',()=>{
+    const r=separateAudio(doc(clip('a',0,'V1',0,3)),'a',media);
+    const n=setLinkedSpeed(r.doc,'a',2);
+    expect(n.clips.map(c=>clipLen(c))).toEqual([1.5,1.5]);
+    expect(n.clips.map(c=>c.start)).toEqual([0,0]);
   });
   it('links and unlinks video and audio explicitly',()=>{
     const d=doc(clip('v',0),clip('a',1,'A1'));
