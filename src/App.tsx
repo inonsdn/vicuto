@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import type { Clip, Doc, MediaItem, TrackId, TrackKind } from './types';
 import { initialTracks } from './types';
 import { historyReducer } from './state/history';
@@ -41,13 +41,15 @@ import { isDefaultTf, tfOf } from './engine/compose';
 import { Timeline } from './components/Timeline';
 import { AudioUrlDialog } from './components/AudioUrlDialog';
 import { ExportDialog } from './components/ExportDialog';
+import { ProjectSettingsDialog } from './components/ProjectSettingsDialog';
+import { DEFAULT_PROJECT_SETTINGS, previewSize, settingsOf } from './lib/projectSettings';
 import { IBack, IDownload, IFwd, ILogo, IPause, IPlay, IRedo, IToStart, IUndo, IWarn } from './components/Icons';
 
 /** Zoom levels in percent; 100 % = 14 px per second. */
 const ZOOM_PCT = [1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600];
 const BASE_ZOOM = 14;
 const ZOOMS = ZOOM_PCT.map((p) => (p / 100) * BASE_ZOOM);
-const EMPTY: Doc = { tracks: initialTracks(), clips: [], length: 60, range: null };
+const EMPTY: Doc = { tracks: initialTracks(), clips: [], length: 60, range: null, settings: { ...DEFAULT_PROJECT_SETTINGS } };
 
 interface Toast {
   id: number;
@@ -61,6 +63,8 @@ let restoreStarted = false;
 export default function App() {
   const [hist, dispatch] = useReducer(historyReducer, { doc: saved?.doc ?? EMPTY, past: [], future: [] });
   const doc = hist.doc;
+  const projectSettings = useMemo(() => settingsOf(doc.settings), [doc.settings]);
+  const { w: previewW, h: previewH } = previewSize(projectSettings);
   const [media, setMedia] = useState<MediaItem[]>(saved?.media ?? []);
   const [name, setName] = useState(saved?.name ?? 'Untitled project');
   const [selected, setSelected] = useState<string | null>(null);
@@ -68,7 +72,7 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [zoomI, setZoomI] = useState(ZOOMS.indexOf(BASE_ZOOM));
   const [snapOn, setSnapOn] = useState(true);
-  const [dialog, setDialog] = useState<'audio' | 'export' | null>(null);
+  const [dialog, setDialog] = useState<'audio' | 'export' | 'settings' | null>(null);
   const [busy, setBusy] = useState(saved?.media.length ?? 0); // files being restored count as busy
   const [highlight, setHighlight] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -78,11 +82,21 @@ export default function App() {
   const volBase = useRef<Doc | null>(null);
   const tfBase = useRef<Doc | null>(null);
   const textBase = useRef<Doc | null>(null);
+  const pendingTextFocus = useRef<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engine = useRef<PreviewEngine | null>(null);
   const mediaVersion = useSyncExternalStore(mediaStore.subscribe, mediaStore.version);
 
   const length = timelineLength(doc);
+  // Focus only a newly created text clip, when its inspector actually exists.
+  // A timeout races with user keystrokes on a busy browser.
+  useLayoutEffect(() => {
+    if (!selected || pendingTextFocus.current !== selected) return;
+    pendingTextFocus.current = null;
+    const textarea = document.getElementById('tx-content') as HTMLTextAreaElement | null;
+    textarea?.focus();
+    textarea?.select();
+  }, [selected]);
   // a volume drag that never finished must not leak into the next edit
   useEffect(() => {
     volBase.current = null;
@@ -111,8 +125,8 @@ export default function App() {
     return () => e.destroy();
   }, []);
   useEffect(() => {
-    engine.current?.setData(doc.clips, media, length, doc.tracks);
-  }, [doc.clips, doc.tracks, media, length, mediaVersion]);
+    engine.current?.setData(doc.clips, media, length, doc.tracks, projectSettings);
+  }, [doc.clips, doc.tracks, media, length, mediaVersion, projectSettings]);
 
   const seek = useCallback(
     (t: number) => {
@@ -314,6 +328,7 @@ export default function App() {
   const addTextAt = useCallback(() => {
     try {
       const r = addText(doc, playhead);
+      pendingTextFocus.current = r.id;
       commit(r.doc);
       setSelected(r.id);
     } catch (e) {
@@ -322,12 +337,6 @@ export default function App() {
     }
     setTool('select');
     setCut(null);
-    // let the person type right away
-    setTimeout(() => {
-      const ta = document.getElementById('tx-content') as HTMLTextAreaElement | null;
-      ta?.focus();
-      ta?.select();
-    }, 0);
   }, [doc, playhead, commit, toast]);
 
   const setIn = useCallback(() => {
@@ -472,6 +481,13 @@ export default function App() {
           </span>
         )}
         <div className="grow" />
+        <button className="btn" onClick={() => {
+          if (engine.current?.isPlaying || engine.current?.isStarting) {
+            setPlayhead(engine.current.pause());
+            setPlaying(false);
+          }
+          setDialog('settings');
+        }}>Project settings</button>
         <button className="btn icon" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!hist.past.length} onClick={() => dispatch({ type: 'undo' })}>
           <IUndo />
         </button>
@@ -511,8 +527,8 @@ export default function App() {
         />
 
         <section aria-label="Preview" className="preview">
-          <div className="screen">
-            <canvas ref={canvasRef} width={1280} height={720} data-testid="preview-canvas" />
+          <div className="screen" style={{ aspectRatio: `${projectSettings.width} / ${projectSettings.height}`, maxWidth: Math.min(640, 480 * projectSettings.width / projectSettings.height) }}>
+            <canvas ref={canvasRef} width={previewW} height={previewH} data-testid="preview-canvas" />
             <PreviewOverlay doc={doc} playhead={playhead} media={mediaMap} selected={selected} onSelect={setSelected} onLive={live} onCommit={commit} />
             {top && !mediaMap.get(top.mediaId)?.available && (
               <span className="nothing">{mediaMap.get(top.mediaId)?.name ?? 'This file'} is missing. Import it again to see it.</span>
@@ -522,7 +538,7 @@ export default function App() {
               {fmtTC(playhead)}
             </span>
             <span className="badge" style={{ right: 10 }}>
-              1920 × 1080
+              {projectSettings.width}×{projectSettings.height} · {projectSettings.fps}fps
             </span>
           </div>
           <div className="transport">
@@ -649,8 +665,14 @@ export default function App() {
           onAddToTimeline={(m) => addToTimeline(m)}
         />
       )}
+      {dialog === 'settings' && (
+        <ProjectSettingsDialog settings={projectSettings} onClose={() => setDialog(null)} onApply={(next) => {
+          if (JSON.stringify(next) !== JSON.stringify(projectSettings)) commit({ ...doc, settings: next });
+          setDialog(null);
+        }} />
+      )}
       {dialog === 'export' && (
-        <ExportDialog clips={doc.clips} tracks={doc.tracks} media={media} length={length} range={doc.range} projectName={name} onClose={() => setDialog(null)} />
+        <ExportDialog clips={doc.clips} tracks={doc.tracks} media={media} length={length} range={doc.range} projectName={name} settings={projectSettings} onClose={() => setDialog(null)} />
       )}
 
       {fileDrag && <div className="dropall">Drop to import into the source bin</div>}

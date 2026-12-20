@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Clip, MediaItem, Range, Track } from '../types';
-import { estimateMB, RES, type Quality, type Res } from '../engine/exportOptions';
+import type { Clip, MediaItem, ProjectSettings, Range, Track } from '../types';
+import { estimateMB, RES, exportDimensions, type Quality, type Res } from '../engine/exportOptions';
+import { PROJECT_FPS } from '../lib/projectSettings';
 import { fmtPrecise } from '../lib/time';
 import { clipEnd, contentEnd, neededMediaIds } from '../lib/timeline';
 import { Dialog } from './Dialog';
@@ -13,10 +14,10 @@ interface Props {
   length: number;
   range: Range | null;
   projectName: string;
+  settings: ProjectSettings;
   onClose: () => void;
 }
 
-const FPS = [24, 25, 30, 60];
 const CODEC_NAMES: Record<string, string> = { avc: 'H.264', hevc: 'H.265', vp9: 'VP9', av1: 'AV1' };
 const Q: [Quality, string][] = [
   ['draft', 'Draft'],
@@ -36,11 +37,11 @@ function Opts<T extends string | number>({ label, value, options, onPick }: { la
   );
 }
 
-export function ExportDialog({ clips, tracks, media, length, range, projectName, onClose }: Props) {
+export function ExportDialog({ clips, tracks, media, length, range, projectName, settings, onClose }: Props) {
   const [name, setName] = useState(projectName.replace(/[\\/:*?"<>|]+/g, '_') || 'export');
   const [scope, setScope] = useState<'all' | 'range'>(range ? 'range' : 'all');
   const [res, setRes] = useState<Res>('1080');
-  const [fps, setFps] = useState(30);
+  const [fps, setFps] = useState(settings.fps);
   const [quality, setQuality] = useState<Quality>('std');
   const [phase, setPhase] = useState<'form' | 'busy' | 'done'>('form');
   const [prog, setProg] = useState({ f: 0, n: 1 });
@@ -54,6 +55,7 @@ export function ExportDialog({ clips, tracks, media, length, range, projectName,
   const from = scope === 'range' && range ? range.a : 0;
   const to = scope === 'range' && range ? range.b : Math.max(length, contentEnd(clips));
   const span = to - from;
+  const dimensions = exportDimensions(res, settings);
   const needed = neededMediaIds(clips.filter((c) => clipEnd(c) > from && c.start < to), tracks, media);
   const missing = media.filter((m) => !m.available && needed.has(m.id));
 
@@ -65,6 +67,7 @@ export function ExportDialog({ clips, tracks, media, length, range, projectName,
       const { exportMp4 } = await import('../engine/export');
       const { blob, videoCodec } = await exportMp4({
         clips,
+        settings,
         tracks,
         media,
         from,
@@ -115,12 +118,12 @@ export function ExportDialog({ clips, tracks, media, length, range, projectName,
           </div>
           <div className="field">
             <span className="flabel">Resolution</span>
-            <Opts label="Resolution" value={res} onPick={setRes} options={(Object.keys(RES) as Res[]).map((r) => [r, `${RES[r].label} · ${RES[r].w}×${RES[r].h}`])} />
+            <Opts label="Resolution" value={res} onPick={setRes} options={(Object.keys(RES) as Res[]).map((r) => { const d = exportDimensions(r, settings); return [r, `${d.label} · ${d.w}×${d.h}`]; })} />
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 24 }}>
             <div className="field">
               <span className="flabel">Frame rate</span>
-              <Opts label="Frame rate" value={fps} onPick={setFps} options={FPS.map((f) => [f, String(f)])} />
+              <Opts label="Frame rate" value={fps} onPick={setFps} options={PROJECT_FPS.map((f) => [f, String(f)])} />
             </div>
             <div className="field">
               <span className="flabel">Quality</span>
@@ -178,7 +181,7 @@ export function ExportDialog({ clips, tracks, media, length, range, projectName,
             <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
               <span style={{ fontWeight: 600, wordBreak: 'break-all' }}>{fileName} is ready</span>
               <span className="sub" style={{ fontSize: 12 }}>
-                {scope === 'range' ? 'Range' : 'Whole timeline'} {fmtPrecise(from)} – {fmtPrecise(to)} · {RES[res].label} · {fps} fps · {out.codec} · {out.mb} MB
+                {scope === 'range' ? 'Range' : 'Whole timeline'} {fmtPrecise(from)} – {fmtPrecise(to)} · {dimensions.w}×{dimensions.h} · {fps} fps · {out.codec} · {out.mb} MB
               </span>
             </span>
           </div>

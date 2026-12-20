@@ -15,15 +15,18 @@ import {
   type WrappedCanvas,
 } from 'mediabunny';
 import { registerAacEncoder } from '@mediabunny/aac-encoder';
-import type { Clip, MediaItem, Track } from '../types';
+import type { Clip, MediaItem, ProjectSettings, Track } from '../types';
 import { audibleClips, clipEnd, neededMediaIds, visualClips } from '../lib/timeline';
 import { ensureAudio } from '../lib/media';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
 
-import { AUDIO_BPS, videoBitrate, type Quality, type Res, RES } from './exportOptions';
+import { AUDIO_BPS, videoBitrate, type Quality, type Res, exportDimensions } from './exportOptions';
+
+import { settingsOf } from '../lib/projectSettings';
 
 export interface ExportOptions {
+  settings?: ProjectSettings;
   clips: Clip[];
   tracks: Track[];
   media: MediaItem[];
@@ -72,7 +75,8 @@ function ensureAac() {
 
 /** Renders the timeline between `from` and `to` to an MP4 (H.264 + AAC when the browser can). */
 export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCodec: string }> {
-  const { w: W, h: H } = RES[o.res];
+  const settings = settingsOf(o.settings);
+  const { w: W, h: H } = exportDimensions(o.res, settings);
   const duration = o.to - o.from;
   const frames = Math.max(1, Math.round(duration * o.fps));
   const mediaById = new Map(o.media.map((m) => [m.id, m]));
@@ -171,7 +175,7 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
       if (o.signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
       const t = o.from + i / o.fps;
       await pumpAudio(t + AUDIO_CHUNK);
-      g.fillStyle = '#000';
+      g.fillStyle = settings.background;
       g.fillRect(0, 0, W, H);
       for (const c of visuals) {
         if (!inRange(c, i)) continue;

@@ -5,7 +5,7 @@ export function Dialog({ title, id, onClose, children, busy }: { title: string; 
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    const first = ref.current?.querySelector<HTMLElement>('input, button:not([aria-label="Close"])');
+    const first = ref.current?.querySelector<HTMLElement>('input, select, textarea, button:not([aria-label="Close"])');
     first?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -13,7 +13,7 @@ export function Dialog({ title, id, onClose, children, busy }: { title: string; 
         onClose();
       }
       if (e.key === 'Tab' && ref.current) {
-        const f = [...ref.current.querySelectorAll<HTMLElement>('button:not(:disabled), input, a[href]')];
+        const f = [...ref.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]')];
         if (!f.length) return;
         const i = f.indexOf(document.activeElement as HTMLElement);
         if (e.shiftKey && i <= 0) {

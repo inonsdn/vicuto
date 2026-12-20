@@ -82,7 +82,7 @@ test('timeless image can extend in both directions, survives reload and exports 
   await seek(page, 8);
   await expect.poll(async () => isRed(await pixel(page))).toBe(true);
   await expect.poll(() => page.evaluate(() => {
-    const saved = JSON.parse(localStorage.getItem('cutline.project.v2') ?? '{}');
+    const saved = JSON.parse(localStorage.getItem('cutline.project.v3') ?? '{}');
     return saved.doc?.clips?.some((c: { still?: boolean; out: number }) => c.still && c.out === 9);
   })).toBe(true);
   await page.reload();

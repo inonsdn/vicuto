@@ -155,8 +155,21 @@ export interface Range {
   b: number;
 }
 
+export type ProjectAspect = '16:9' | '9:16' | '1:1' | '4:5' | '21:9' | 'custom';
+
+export interface ProjectSettings {
+  aspect: ProjectAspect;
+  /** Project/master dimensions in pixels; preset dimensions are canonical. */
+  width: number;
+  height: number;
+  background: string;
+  fps: number;
+}
+
 /** The part of the project that undo / redo covers. */
 export interface Doc {
+  /** Absent on old documents; settingsOf supplies the default. */
+  settings?: ProjectSettings;
   /** Top-most layer first (also the order shown in the timeline). */
   tracks: Track[];
   clips: Clip[];
