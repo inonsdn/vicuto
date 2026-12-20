@@ -455,8 +455,8 @@ export function Timeline(p: Props) {
         </button>
       </div>
 
-      {pair && <div className="transition-controls" role="group" aria-label="Clip transition">
-        <label>Transition at {fmtPrecise(pair.cut)}
+      <div className="transition-controls" role="group" aria-label="Clip transition">
+        {pair ? <><label>Transition at {fmtPrecise(pair.cut)}
           <select className="btn" aria-label="Transition" disabled={isLocked(doc,pair.left.track)}
             value={transition?.kind ?? ''} onChange={e => p.onCommit(setTransition(doc,pair,e.target.value as TransitionKind || null,transition?.duration ?? 1),doc)}>
             <option value="">None</option>
@@ -477,8 +477,8 @@ export function Timeline(p: Props) {
               if (e.key === 'Escape') { e.currentTarget.value = String(transition.duration); e.currentTarget.blur(); }
             }}/>
         </label>}
-        {transition && <span className="sub">Drag the transition edge to resize</span>}
-      </div>}
+        {transition && <span className="sub">Drag the transition edge to resize</span>}</> : <span className="sub">Select a clip next to another clip on the same track to add a transition.</span>}
+      </div>
 
       <div className="tl-scroll" ref={scrollRef} data-testid="tl-scroll">
         <div className="tl-inner" ref={innerRef} style={{ width: HEAD + laneW }}>

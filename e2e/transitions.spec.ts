@@ -36,8 +36,26 @@ test('adjacent transition controls, preview pixels, exported overlap and linked 
   const ruler=(await page.getByTestId('ruler').boundingBox())!;
   await page.mouse.click(ruler.x+28,ruler.y+10);
   await expect(page.getByTestId('ruler')).toHaveAttribute('aria-valuenow','2');
-  const px=()=>page.getByTestId('preview-canvas').evaluate((c:HTMLCanvasElement)=>Array.from(c.getContext('2d')!.getImageData(Math.floor(c.width/2),Math.floor(c.height/2),1,1).data).slice(0,3));
+  const px=(x=0.5,y=0.5)=>page.getByTestId('preview-canvas').evaluate((c:HTMLCanvasElement,[x,y])=>Array.from(c.getContext('2d')!.getImageData(Math.floor(c.width*x),Math.floor(c.height*y),1,1).data).slice(0,3),[x,y]);
   const isMix=([r,g,b]:number[])=>r>90&&r<170&&b>90&&b<170&&g<35;
+  await expect.poll(async()=>isMix(await px())).toBe(true);
+  const isRed=([r,g,b]:number[])=>r>180&&g<50&&b<50;
+  const isBlue=([r,g,b]:number[])=>b>180&&g<50&&r<50;
+  await select.selectOption('dip-black');
+  await expect.poll(async()=>(await px()).every(v=>v<30)).toBe(true);
+  await select.selectOption('dip-white');
+  await expect.poll(async()=>(await px()).every(v=>v>220)).toBe(true);
+  for (const [kind,x1,y1,x2,y2] of [
+    ['wipe-left',0.25,0.5,0.75,0.5], ['wipe-right',0.75,0.5,0.25,0.5],
+    ['wipe-up',0.5,0.25,0.5,0.75], ['wipe-down',0.5,0.75,0.5,0.25],
+    ['slide',0.25,0.5,0.75,0.5],
+  ] as const) {
+    await select.selectOption(kind);
+    await expect.poll(async()=>isRed(await px(x1,y1))&&isBlue(await px(x2,y2))).toBe(true);
+  }
+  await select.selectOption('zoom');
+  await expect.poll(async()=>isMix(await px())).toBe(true);
+  await select.selectOption('dissolve');
   await expect.poll(async()=>isMix(await px())).toBe(true);
   const preview=await px();
   for(let i=0;i<5;i++) await page.getByRole('button',{name:'Shorten timeline by 10 seconds'}).click();

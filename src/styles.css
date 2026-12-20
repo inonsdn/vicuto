@@ -225,7 +225,7 @@ input[type='range'] { accent-color: var(--accent); }
 .place button { width: 26px; height: 18px; border-radius: 3px; border: 1px solid var(--line2); background: #0e1013; }
 .place button.on { background: var(--accent); border-color: var(--accent); }
 
-.transition-controls { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:5px 10px; background:var(--panel); }
+.transition-controls { display:flex; flex-wrap:wrap; min-height:42px; box-sizing:border-box; gap:12px; align-items:center; padding:5px 16px; background:var(--panel); }
 .transition-controls label { display:flex; align-items:center; gap:8px; color:var(--text2); font-size:12px; }
 .transition-duration { width:72px; height:30px; }
 .transition-marker { position:absolute; z-index:4; bottom:1px; height:17px; background:#30394f; color:#fff; border:1px solid #a4b5f8; text-align:center; border-radius:3px; font-size:9px; line-height:15px; cursor:pointer; }

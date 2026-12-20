@@ -23,7 +23,7 @@ interface SeekInfo {
 export class PreviewEngine {
   private g: CanvasRenderingContext2D;
   private videos = new Map<string, HTMLVideoElement>();
-  /** WebCodecs decoders for files the <video> player can't play, by media id. */
+  /** WebCodecs decoders for files the <video> player can't play, by clip id. */
   private decoded = new Map<string, DecodedSource | null>();
   private fontWait = new Set<string>();
   private retry = 0;
@@ -56,7 +56,7 @@ export class PreviewEngine {
     this.g = canvas.getContext('2d')!;
   }
 
-  /** What the audio schedule depends on (not volume, which is changed in place). */
+  /** What the audio schedule depends on. */
   private scheduleKey(clips: Clip[]) {
     return JSON.stringify(this.windows.map(w => w.transition)) + clips
       .map((c) => `${c.id}:${c.mediaId}:${c.start}:${c.in}:${c.out}:${c.muted}:${c.volumeDb}:${mediaStore.get(c.mediaId)?.audio ? 1 : 0}`)
@@ -85,7 +85,6 @@ export class PreviewEngine {
     }
     if (this.playing) {
       if (this.scheduleKey(this.audible) !== this.audioKey) this.restartAudio();
-      
     } else this.draw(this.time);
   }
 
