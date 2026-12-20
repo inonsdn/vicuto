@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import type { Clip, Doc, MediaItem, TrackId, TrackKind } from './types';
 import { initialTracks } from './types';
 import { historyReducer } from './state/history';
@@ -82,11 +82,21 @@ export default function App() {
   const volBase = useRef<Doc | null>(null);
   const tfBase = useRef<Doc | null>(null);
   const textBase = useRef<Doc | null>(null);
+  const pendingTextFocus = useRef<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engine = useRef<PreviewEngine | null>(null);
   const mediaVersion = useSyncExternalStore(mediaStore.subscribe, mediaStore.version);
 
   const length = timelineLength(doc);
+  // Focus only a newly created text clip, when its inspector actually exists.
+  // A timeout races with user keystrokes on a busy browser.
+  useLayoutEffect(() => {
+    if (!selected || pendingTextFocus.current !== selected) return;
+    pendingTextFocus.current = null;
+    const textarea = document.getElementById('tx-content') as HTMLTextAreaElement | null;
+    textarea?.focus();
+    textarea?.select();
+  }, [selected]);
   // a volume drag that never finished must not leak into the next edit
   useEffect(() => {
     volBase.current = null;
@@ -318,6 +328,7 @@ export default function App() {
   const addTextAt = useCallback(() => {
     try {
       const r = addText(doc, playhead);
+      pendingTextFocus.current = r.id;
       commit(r.doc);
       setSelected(r.id);
     } catch (e) {
@@ -326,12 +337,6 @@ export default function App() {
     }
     setTool('select');
     setCut(null);
-    // let the person type right away
-    setTimeout(() => {
-      const ta = document.getElementById('tx-content') as HTMLTextAreaElement | null;
-      ta?.focus();
-      ta?.select();
-    }, 0);
   }, [doc, playhead, commit, toast]);
 
   const setIn = useCallback(() => {
