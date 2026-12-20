@@ -16,7 +16,7 @@ A video editor that runs entirely in the browser. No server and no database: med
   - **Timeline length**: grows by itself when clips (added or pasted) go past the end, or by hand with −10s / +10s.
   - **Export range**: drag on the strip above the time ruler (drag its edges or middle to adjust), or use Set in / Set out.
   - Copy and paste a clip at the playhead (Ctrl+C / Ctrl+V). Undo / redo (Ctrl+Z / Ctrl+Shift+Z).
-- **Clip panel**: source in / out (±1 s), duration, used part of the source, volume and mute.
+- **Clip panel**: source in / out (±1 source s), duration, used part of the source, playback speed (0.25×–4×), volume and mute. Speed changes keep source in/out and clip start unchanged. Slowing down moves later clips on the same track only as needed to prevent overlaps; speeding up leaves a gap. The duration, trimming, waveform layout, scrubbing and MP4 export use the same source-time mapping.
 - **Export MP4**: whole timeline or the selected range, 720p / 1080p / 4K, 24–60 fps, three quality levels. H.264 video and AAC audio, encoded in the browser with WebCodecs ([Mediabunny](https://mediabunny.dev)). Browsers without a native AAC encoder use a WASM one.
 
 ### Keyboard
@@ -26,7 +26,8 @@ Space play/pause · Shift+scroll move the timeline sideways · Ctrl+scroll zoom 
 ### Limits
 
 - Projects and track settings are saved locally; media files persist in OPFS / IndexedDB when browser storage is available. If a file is missing after reload, use **Find file** to relink it. URL audio can also be downloaded again automatically.
-- One project per browser profile, 16:9 export, and no image clips or speed changes yet. More simultaneous video layers may require more memory and decoder resources.
+- One project per browser profile, 16:9 export, and no image clips yet. More simultaneous video layers may require more memory and decoder resources.
+- Preview pitch is preserved for short changed-speed clips near the playhead when a bounded audio stretch is possible. Long, very short or far-future clips and exports use playback-rate resampling, which changes pitch. Audio and video still share the same timeline duration and source timestamps.
 - Export needs WebCodecs: a recent Chrome, Edge or Safari (Firefox support depends on version). Long or 4K exports are slow and use a lot of memory.
 
 ## Develop

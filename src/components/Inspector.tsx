@@ -1,7 +1,7 @@
 import type { Clip, MediaItem, TextStyle, Track, Transform } from '../types';
 import { TransformPanel } from './TransformPanel';
 import { TextPanel } from './TextPanel';
-import { clipLen } from '../lib/timeline';
+import { clipLen, clipSpeed, MIN_SPEED, MAX_SPEED } from '../lib/timeline';
 import { fmtDb, fmtPrecise } from '../lib/time';
 import { IMuted, ISpeaker } from './Icons';
 
@@ -13,11 +13,12 @@ interface Props {
   onTrimOut: (delta: number) => void;
   onVolume: (db: number, commit: boolean) => void;
   onMute: () => void;
+  onSpeed: (rate: number) => void;
   onTransform: (patch: Partial<Transform> | null, done: boolean) => void;
   onText: (patch: Partial<TextStyle>, done: boolean) => void;
 }
 
-export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText }: Props) {
+export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText, onSpeed }: Props) {
   return (
     <section aria-label="Clip inspector" className="insp">
       <div className="insp-body">
@@ -84,12 +85,31 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
               <span className="tc" style={{ textAlign: 'right' }} data-testid="clip-dur">
                 {fmtPrecise(clipLen(clip))}
               </span>
+              <label htmlFor="clip-speed" style={{ color: 'var(--text2)' }}>Playback speed</label>
+              <div className="stepper">
+                <input id="clip-speed" key={`${clip.id}:${clipSpeed(clip)}`} type="number" 
+                  defaultValue={clipSpeed(clip)} min={MIN_SPEED} max={MAX_SPEED} step={0.01}
+                  style={{ width: 76, textAlign: 'right' }}
+                  onBlur={(e) => {
+                    const value = e.currentTarget.valueAsNumber;
+                    const next = Number.isFinite(value) ? Math.round(Math.min(MAX_SPEED, Math.max(MIN_SPEED, value)) * 100) / 100 : clipSpeed(clip);
+                    e.currentTarget.value = String(next);
+                    onSpeed(next);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur();
+                    if (e.key === 'Escape') { e.currentTarget.value = String(clipSpeed(clip)); e.currentTarget.blur(); }
+                  }}
+                  title="0.25×–4×; slowing pushes overlapping clips to the right"
+                />
+                <span aria-hidden>×</span>
+              </div>
             </div>
             <div className="usedbar" aria-hidden>
               <div
                 style={{
                   left: `${(clip.in / media.duration) * 100}%`,
-                  width: `${(clipLen(clip) / media.duration) * 100}%`,
+                  width: `${((clip.out - clip.in) / media.duration) * 100}%`,
                   background: track?.kind === 'video' ? '#5B85E0' : 'var(--audio)',
                 }}
               />
