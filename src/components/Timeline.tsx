@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Clip, Doc, MediaItem, Track, TrackId, TrackKind } from '../types';
-import { MIN_CLIP, addTrack, getTrack, isLocked, removeTrack, reorderTrack, updateTrack, clipEnd, clipLen, makeRange, moveClip, snap, snapMove, snapPoints, trimEnd, trimStart, tracksBetween, updateClip, type Cut } from '../lib/timeline';
+import { MIN_CLIP, addTrack, getTrack, isLocked, removeTrack, reorderTrack, updateTrack, clipEnd, clipLen, makeRange, snap, snapMove, snapPoints, tracksBetween, updateClip, type Cut } from '../lib/timeline';
+import { canLink, expandSelection, moveSelection, rollTrim, slipTrim, sourceLimit, trimLinked, type DropMode, type EditTool } from '../lib/editing';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToFrac, dbToGain, fmtDb, fmtPrecise, fmtShort, fracToDb } from '../lib/time';
 import { dragState } from './dragState';
@@ -18,6 +19,16 @@ interface Props {
   length: number;
   media: Map<string, MediaItem>;
   selected: string | null;
+  selectedIds: string[];
+  onSelectMany: (ids: string[]) => void;
+  dropMode: DropMode;
+  onDropMode: (mode: DropMode) => void;
+  onBlade: () => void;
+  onRipple: () => void;
+  onCloseGap: () => void;
+  onSeparateAudio: () => void;
+  onLink: () => void;
+  onUnlink: () => void;
   playhead: number;
   pps: number;
   zoomLabel: string;
@@ -36,15 +47,16 @@ interface Props {
   onLength: (delta: number) => void;
   onZoom: (dir: 1 | -1) => void;
   onAddText: () => void;
-  tool: 'select' | 'range';
-  onTool: (t: 'select' | 'range') => void;
+  tool: EditTool;
+  onTool: (t: EditTool) => void;
   cut: Cut | null;
   onCut: (c: Cut | null) => void;
 }
 
-type DragMode = 'move' | 'l' | 'r' | 'vol';
+type DragMode = 'move' | 'l' | 'r' | 'vol' | 'roll-l' | 'roll-r' | 'slip';
 interface ClipDrag {
   mode: DragMode;
+  ids: string[];
   id: string;
   base: Doc;
   clip: Clip;
@@ -125,6 +137,7 @@ export function Timeline(p: Props) {
   const clipDrag = useRef<ClipDrag | null>(null);
   const rangeDrag = useRef<RangeDrag | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [marquee, setMarquee] = useState<{left: number; top: number; width: number; height: number} | null>(null);
   const [dropTrack, setDropTrack] = useState<TrackId | null>(null);
 
   const laneW = Math.ceil(length * pps + 80);
@@ -188,7 +201,15 @@ export function Timeline(p: Props) {
     if (e.button !== 0) return;
     if (p.tool === 'range') return onCutDown(e, c.track);
     e.stopPropagation();
-    p.onSelect(c.id);
+    const group = expandSelection(doc, [c.id]);
+    if (e.shiftKey) {
+      p.onSelectMany(p.selectedIds.includes(c.id)
+        ? p.selectedIds.filter(id => !group.includes(id))
+        : [...p.selectedIds, ...group]);
+      return;
+    }
+    const ids = p.selectedIds.includes(c.id) ? p.selectedIds : group;
+    p.onSelectMany([...ids.filter(id => id !== c.id), c.id]);
     if (isLocked(doc, c.track)) return;
     const h = (e.target as HTMLElement).dataset.handle as 'l' | 'r' | 'vol' | undefined;
     let band: ClipDrag['band'];
@@ -211,7 +232,11 @@ export function Timeline(p: Props) {
       const r = el.getBoundingClientRect();
       return { track: el.dataset.lane as TrackId, top: r.top, bottom: r.bottom };
     });
-    clipDrag.current = { mode: h === 'vol' && !band ? 'move' : (h ?? 'move'), id: c.id, base: doc, clip: c, x0: e.clientX, y0: e.clientY, band, moved: false, last: doc, lanes };
+    const mode: DragMode = h === 'vol' ? (band ? 'vol' : 'move')
+      : p.tool === 'slip' ? 'slip'
+      : p.tool === 'roll' && h ? (h === 'l' ? 'roll-l' : 'roll-r')
+      : h ?? 'move';
+    clipDrag.current = { mode, ids, id: c.id, base: doc, clip: c, x0: e.clientX, y0: e.clientY, band, moved: false, last: doc, lanes };
   }
   function onClipMove(e: PointerEvent) {
     const d = clipDrag.current;
@@ -234,16 +259,20 @@ export function Timeline(p: Props) {
       const track = lane?.track ?? c.track;
       if (!d.moved && Math.abs(dx) < 3 && track === c.track) return;
       let s = c.start + dx / pps;
-      if (snapOn) s = snapMove(s, clipLen(c), points(c.id), thr);
-      next = moveClip(d.base, c.id, track, s);
-    } else if (d.mode === 'l') {
+      if (snapOn) s = snapMove(s, clipLen(c), snapPoints(d.base.clips.filter(x => !d.ids.includes(x.id)), null, playhead, range), thr);
+      next = moveSelection(d.base, d.ids, c.id, s, track);
+    } else if (d.mode === 'slip') {
+      next = slipTrim(d.base, c.id, dx / pps, sourceLimit(c, media));
+    } else if (d.mode === 'l' || d.mode === 'roll-l') {
       let s = c.start + dx / pps;
       if (snapOn) s = snap(s, points(c.id), thr);
-      next = trimStart(d.base, c.id, s);
+      next = d.mode === 'roll-l' ? rollTrim(d.base, c.id, 'l', s, x => sourceLimit(x, media))
+        : trimLinked(d.base, c.id, 'l', s, x => sourceLimit(x, media));
     } else {
       let en = clipEnd(c) + dx / pps;
       if (snapOn) en = snap(en, points(c.id), thr);
-      next = trimEnd(d.base, c.id, en, c.text ? Infinity : (media.get(c.mediaId)?.duration ?? c.out));
+      next = d.mode === 'roll-r' ? rollTrim(d.base, c.id, 'r', en, x => sourceLimit(x, media))
+        : trimLinked(d.base, c.id, 'r', en, x => sourceLimit(x, media));
     }
     if (!d.moved) setDraggingId(c.id);
     d.moved = true;
@@ -255,6 +284,39 @@ export function Timeline(p: Props) {
     clipDrag.current = null;
     setDraggingId(null);
     if (d?.moved) p.onCommit(d.last, d.base);
+  }
+
+  // Drag a rectangle through empty timeline space to select intersecting clips.
+  function onMarqueeDown(e: React.PointerEvent) {
+    if (e.button !== 0 || !innerRef.current) return;
+    e.preventDefault();
+    const inner = innerRef.current;
+    const x0 = e.clientX, y0 = e.clientY;
+    const initial = e.shiftKey ? p.selectedIds : [];
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
+      moved = true;
+      const left = Math.min(x0, ev.clientX), right = Math.max(x0, ev.clientX);
+      const top = Math.min(y0, ev.clientY), bottom = Math.max(y0, ev.clientY);
+      const bounds = inner.getBoundingClientRect();
+      setMarquee({ left: left - bounds.left, top: top - bounds.top, width: right-left, height: bottom-top });
+      const ids = [...inner.querySelectorAll<HTMLElement>('[data-clip-id]')].filter(el => {
+        const r = el.getBoundingClientRect();
+        return left <= r.right && right >= r.left && top <= r.bottom && bottom >= r.top;
+      }).map(el => el.dataset.clipId!);
+      p.onSelectMany(expandSelection(doc, [...initial, ...ids]));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (!moved) p.onSelectMany(initial);
+      setMarquee(null);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   }
 
   // ---- ruler (playhead) ----
@@ -334,8 +396,13 @@ export function Timeline(p: Props) {
   }
 
   const selClip = doc.clips.find((c) => c.id === selected) ?? null;
-  const canEdit = !!selClip && !isLocked(doc, selClip.track);
-  const canSplit = !!selClip && canEdit && playhead >= selClip.start + MIN_CLIP && playhead <= clipEnd(selClip) - MIN_CLIP;
+  const unlocked = (c: Clip) => expandSelection(doc,[c.id]).every(id=>!isLocked(doc,doc.clips.find(x=>x.id===id)!.track));
+  const canEdit = doc.clips.some(c => p.selectedIds.includes(c.id) && unlocked(c));
+  const atBlade = (c: Clip) => unlocked(c) && playhead >= c.start + MIN_CLIP && playhead <= clipEnd(c) - MIN_CLIP;
+  const canBlade = doc.clips.some(atBlade);
+  const canSplit = doc.clips.some(c => (!p.selectedIds.length || p.selectedIds.includes(c.id)) && atBlade(c));
+  const canSeparate = selClip && !selClip.audioDetached && !selClip.linkId && !isLocked(doc, selClip.track) && getTrack(doc, selClip.track)?.kind === 'video' && media.get(selClip.mediaId)?.hasAudio;
+  const canUnlink = doc.clips.some(c => p.selectedIds.includes(c.id) && !!c.linkId) && !doc.clips.some(c => p.selectedIds.includes(c.id) && isLocked(doc,c.track));
 
   return (
     <section aria-label="Timeline" className="tl">
@@ -347,11 +414,14 @@ export function Timeline(p: Props) {
           <button className={'btn icon s34' + (p.tool === 'range' ? ' on' : '')} aria-pressed={p.tool === 'range'} aria-label="Range tool" title="Drag across tracks to pick a part to remove (R)" onClick={() => p.onTool('range')}>
             <IRange />
           </button>
+          <button className={'btn sm' + (p.tool === 'roll' ? ' on' : '')} aria-pressed={p.tool === 'roll'} title="Drag the shared edge of adjacent clips" onClick={() => p.onTool('roll')}>Roll</button>
+          <button className={'btn sm' + (p.tool === 'slip' ? ' on' : '')} aria-pressed={p.tool === 'slip'} title="Drag the source window without moving the clip" onClick={() => p.onTool('slip')}>Slip</button>
         </div>
-        <button className="btn" onClick={p.onSplit} disabled={!canSplit} title={selClip ? 'Split the selected clip at the playhead (S)' : 'Select a clip first'}>
+        <button className="btn" onClick={p.onSplit} disabled={!canSplit} title="Split selected clips, or all unlocked tracks if none selected">
           <ISplit size={14} />
           Split
         </button>
+        <button className="btn" disabled={!canBlade} title="Blade at playhead across unlocked tracks (Ctrl+B or S)" onClick={p.onBlade}>Blade all</button>
         <button
           className="btn danger"
           onClick={p.onRemove}
@@ -361,6 +431,14 @@ export function Timeline(p: Props) {
           <ITrash size={14} />
           {p.cut ? 'Remove range' : 'Remove'}
         </button>
+        <button className="btn" onClick={p.onRipple} disabled={!canEdit && !p.cut} title="Remove selection and close its space (Shift+Delete)">Ripple delete</button>
+        <button className="btn" disabled={!canEdit || !selClip} title="Close gap before primary selected clip" onClick={p.onCloseGap}>Close gap</button>
+        <button className="btn" disabled={!canSeparate} onClick={p.onSeparateAudio}>Separate audio</button>
+        <button className="btn" disabled={!canLink(doc, p.selectedIds)} onClick={p.onLink}>Link</button>
+        <button className="btn" disabled={!canUnlink} onClick={p.onUnlink}>Unlink</button>
+        <label className="grp"><span className="lbl">Drop</span><select className="btn track-add" aria-label="Drop mode" value={p.dropMode} onChange={e => p.onDropMode(e.target.value as DropMode)}>
+          <option value="fit">Fit</option><option value="insert">Insert</option><option value="overwrite">Overwrite</option>
+        </select></label>
         {p.cut && (
           <span className="tc" style={{ fontSize: 12, color: 'var(--accent-soft)' }} data-testid="cut-label">
             {fmtPrecise(p.cut.a)} – {fmtPrecise(p.cut.b)} · {p.cut.tracks.map((id) => getTrack(doc, id)?.name ?? id).join(', ')}
@@ -521,6 +599,7 @@ export function Timeline(p: Props) {
                     // grabbing the playhead line on an empty part of a track drags it
                     if (e.target === e.currentTarget && nearPlayhead(e)) return onPlayheadDown(e);
                     if (p.tool === 'range') return onCutDown(e, tr.id);
+                    if (e.target === e.currentTarget && p.tool === 'select') return onMarqueeDown(e);
                     if (e.target === e.currentTarget) p.onSelect(null);
                   }}
                   onPointerMove={(e) => {
@@ -557,8 +636,8 @@ export function Timeline(p: Props) {
                         kind={tr.kind}
                         media={media.get(c.mediaId)}
                         pps={pps}
-                        selected={c.id === selected}
-                        dragging={c.id === draggingId}
+                        selected={p.selectedIds.includes(c.id)}
+                        dragging={!!draggingId && (c.id === draggingId || p.selectedIds.includes(c.id))}
                         onDown={onClipDown}
                         onSelect={() => p.onSelect(c.id)}
                       />
@@ -571,6 +650,7 @@ export function Timeline(p: Props) {
             );
           })}
 
+          {marquee && <div aria-hidden data-testid="selection-marquee" style={{ position:'absolute', ...marquee, pointerEvents:'none', background:'rgba(96,165,250,.15)', border:'1px solid #60a5fa', zIndex: 6 }} />}
           {range && <div className="overlay rangeov" aria-hidden style={{ left: HEAD + range.a * pps, width: (range.b - range.a) * pps }} />}
           <div className="overlay endzone" aria-hidden style={{ left: HEAD + length * pps }}>
             <span className="tc">END {fmtShort(length)}</span>
@@ -579,7 +659,7 @@ export function Timeline(p: Props) {
         </div>
       </div>
       <p className="shortcuts">
-        <kbd>Space</kbd> play · <kbd>S</kbd> split · <kbd>Del</kbd> remove · <kbd>R</kbd> range tool (drag to pick a part, then <kbd>Del</kbd>) · <kbd>A</kbd> select tool · <kbd>T</kbd> add text · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy and paste a clip at the playhead ·{' '}
+        <kbd>Space</kbd> play · <kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>B</kbd> blade all · <kbd>Del</kbd> remove · <kbd>Shift</kbd>+<kbd>Del</kbd> ripple · <kbd>Shift</kbd>+click or drag marquee to select multiple clips · <kbd>R</kbd> range tool (drag to pick a part, then <kbd>Del</kbd>) · <kbd>A</kbd> select tool · <kbd>T</kbd> add text · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy and paste a clip at the playhead ·{' '}
         <kbd>I</kbd>/<kbd>O</kbd> set range (right-click the range to clear it) · drag the red playhead to scrub · <kbd>Shift</kbd>+scroll move sideways · <kbd>Ctrl</kbd>+scroll zoom · drag clip edges to trim or extend
       </p>
     </section>
@@ -669,6 +749,7 @@ function TextClipView({ clip: c, pps, selected, dragging, onDown, onSelect }: Cl
       }}
       data-testid="clip"
       data-clip-id={c.id}
+      data-link-id={c.linkId}
     >
       <span className="name">
         <span className="tglyph" aria-hidden>
@@ -688,7 +769,7 @@ function MediaClipView({ clip: c, kind, media: m, pps, selected, dragging, onDow
   const h = video ? 87 : 51;
   const rt = m ? mediaStore.get(m.id) : undefined;
   const gain = c.muted ? 0 : dbToGain(c.volumeDb);
-  const linked = video && !!m?.hasAudio;
+  const linked = video && !!m?.hasAudio && !c.audioDetached;
   const name = m?.name ?? 'Missing file';
   const missing = !m?.available;
   const vol = (bandH: number) => (
@@ -722,6 +803,7 @@ function MediaClipView({ clip: c, kind, media: m, pps, selected, dragging, onDow
       }}
       data-testid="clip"
       data-clip-id={c.id}
+      data-link-id={c.linkId}
     >
       {video && rt?.thumb && <span className="film" style={{ backgroundImage: `url(${rt.thumb})`, bottom: linked ? 36 : 0 }} aria-hidden />}
       {!video && (

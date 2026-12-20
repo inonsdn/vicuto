@@ -47,7 +47,9 @@ export function reorderTrack(doc: Doc, id: TrackId, dir: -1 | 1): Doc {
 
 export function removeTrack(doc: Doc, id: TrackId): Doc {
   if (isLocked(doc, id)) return doc;
-  return { ...doc, tracks: doc.tracks.filter((t) => t.id !== id), clips: doc.clips.filter((c) => c.track !== id) };
+  const links = new Set(doc.clips.filter(c=>c.track===id&&c.linkId).map(c=>c.linkId));
+  if(doc.clips.some(c=>c.track!==id&&links.has(c.linkId)&&isLocked(doc,c.track)))return doc;
+  return {...doc,tracks:doc.tracks.filter(t=>t.id!==id),clips:doc.clips.filter(c=>c.track!==id).map(c=>links.has(c.linkId)?{...c,linkId:undefined}:c)};
 }
 
 /** Visible clips in paint order (bottom first), shared by preview and export. */
@@ -61,7 +63,7 @@ export function visualClips(clips: Clip[], tracks: readonly Track[]): Clip[] {
 export function audibleClips(clips: Clip[], tracks: readonly Track[]): Clip[] {
   const solo = tracks.some((t) => t.kind !== 'text' && t.solo);
   const audible = new Set(tracks.filter((t) => t.kind !== 'text' && !t.muted && (!solo || t.solo)).map((t) => t.id));
-  return clips.filter((c) => !c.muted && audible.has(c.track));
+  return clips.filter((c) => !c.muted && !c.audioDetached && audible.has(c.track));
 }
 
 export function neededMediaIds(clips: Clip[], tracks: readonly Track[], media: MediaItem[]): Set<string> {
@@ -173,7 +175,7 @@ export function pasteClip(doc: Doc, src: Clip, at: number, track?: TrackId, sour
   if (!kind) throw new Error('The copied track is no longer available.');
   const sameKind = (id: TrackId) => getTrack(doc, id)?.kind === kind && !isLocked(doc, id);
   const t = track && sameKind(track) ? track : sameKind(src.track) ? src.track : defaultTrack(doc, kind);
-  const clip: Clip = { ...src, id: uid('c'), track: t };
+  const clip: Clip = { ...src, id: uid('c'), track: t, linkId: undefined };
   clip.start = freeSlot(doc.clips, t, clipLen(src), Math.max(0, at));
   return { doc: normalize({ ...doc, clips: [...doc.clips, clip] }), id: clip.id };
 }

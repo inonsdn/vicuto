@@ -13,20 +13,16 @@ import {
   clipsAt,
   makeRange,
   pasteClip,
-  removeClip,
-  removeRange,
   addText,
   updateText,
   type Cut,
   setLength,
-  splitClip,
   timelineLength,
   topVideoAt,
-  trimEnd,
-  trimStart,
   updateClip,
   usage,
 } from './lib/timeline';
+import { bladeAt, closeGap, deleteSelection, dropMedia, editRange, expandSelection, linkSelection, separateAudio, sourceLimit, trimLinked, unlinkSelection, type DropMode, type EditTool } from './lib/editing';
 import { ensureAudio, guessKind, probeFile } from './lib/media';
 import { mediaStore } from './lib/mediaStore';
 import { importAudioFromUrl } from './lib/urlAudio';
@@ -63,7 +59,11 @@ export default function App() {
   const doc = hist.doc;
   const [media, setMedia] = useState<MediaItem[]>(saved?.media ?? []);
   const [name, setName] = useState(saved?.name ?? 'Untitled project');
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selection,setSelection]=useState<string[]>([]);
+  const selected=selection.filter(id=>doc.clips.some(c=>c.id===id)).at(-1)??null;
+  const selectedIds=useMemo(()=>expandSelection(doc,selection),[doc,selection]);
+  const setSelected=useCallback((id:string|null)=>setSelection(id?[id]:[]),[]);
+  const [dropMode,setDropMode]=useState<DropMode>('fit');
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [zoomI, setZoomI] = useState(ZOOMS.indexOf(BASE_ZOOM));
@@ -249,7 +249,7 @@ export default function App() {
     (m: MediaItem, track?: TrackId, at?: number) => {
       if (!m.available) return;
       try {
-        const r = addClip(doc, m, track, at);
+        const r = track && at !== undefined ? dropMedia(doc,m,track,at,dropMode) : addClip(doc,m,track,at);
         const grew = timelineLength(r.doc) > length;
         commit(r.doc);
         setSelected(r.id);
@@ -258,36 +258,27 @@ export default function App() {
         toast((e as Error).message, true);
       }
     },
-    [doc, length, commit, toast],
+    [doc, length, commit, toast, dropMode, setSelected],
   );
 
   // ---- clip actions ----
   const selClip = doc.clips.find((c) => c.id === selected) ?? null;
-  const split = useCallback(() => {
-    if (!selected) return;
-    const r = splitClip(doc, selected, playhead);
-    if (r.rightId) {
-      commit(r.doc);
-      setSelected(r.rightId);
-    }
-  }, [doc, selected, playhead, commit]);
-  const [tool, setTool] = useState<'select' | 'range'>('select');
-  const [cut, setCut] = useState<Cut | null>(null);
-  const remove = useCallback(() => {
-    if (cut) {
-      const next = removeRange(doc, cut.tracks, cut.a, cut.b);
-      if (next !== doc) commit(next);
-      else toast('Nothing to remove in that part.');
-      setCut(null);
-      setSelected(null);
-      return;
-    }
-    if (!selected) return;
-    const next = removeClip(doc, selected);
-    if (next === doc) return;
-    commit(next);
-    setSelected(null);
-  }, [doc, selected, cut, commit, toast]);
+  const split=useCallback((all=false)=>{
+    const r=bladeAt(doc,playhead,all||!selectedIds.length?undefined:selectedIds);
+    if(r.doc!==doc){commit(r.doc);setSelection(r.rightIds);}
+  },[doc,playhead,selectedIds,commit]);
+  const [tool,setTool]=useState<EditTool>('select');
+  const [cut,setCut]=useState<Cut|null>(null);
+  const remove=useCallback((ripple=false)=>{
+    const next=cut?editRange(doc,cut.tracks,cut.a,cut.b,ripple):deleteSelection(doc,selectedIds,ripple);
+    if(next===doc){toast('Nothing removed. Unlock tracks or unlink clips if the edit would break sync.');return;}
+    commit(next);setCut(null);setSelection([]);
+  },[doc,cut,selectedIds,commit,toast]);
+  const closeSelectedGap=useCallback(()=>{
+    if(!selected)return;
+    const next=closeGap(doc,selected);
+    if(next!==doc)commit(next);else toast('No gap, or closing it would break a linked pair.');
+  },[doc,selected,commit,toast]);
   const copy = useCallback(() => {
     const kind = selClip && getTrack(doc, selClip.track)?.kind;
     if (selClip && kind) {
@@ -309,7 +300,7 @@ export default function App() {
     } catch (e) {
       toast((e as Error).message, true);
     }
-  }, [doc, playhead, selClip, mediaMap, length, commit, toast]);
+  }, [doc, playhead, selClip, mediaMap, length, commit, toast, setSelected]);
 
   const addTextAt = useCallback(() => {
     try {
@@ -328,7 +319,7 @@ export default function App() {
       ta?.focus();
       ta?.select();
     }, 0);
-  }, [doc, playhead, commit, toast]);
+  }, [doc, playhead, commit, toast, setSelected]);
 
   const setIn = useCallback(() => {
     const b = doc.range?.b ?? length;
@@ -360,12 +351,13 @@ export default function App() {
         if (tgt.closest('button') && !tgt.closest('[data-clip-id]')) return;
         e.preventDefault();
         togglePlay();
-      } else if (!mod && k === 's') {
-        split();
+      } else if ((mod && k === 'b') || (!mod && k === 's')) {
+        e.preventDefault();
+        split(true);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selected || cut) {
           e.preventDefault();
-          remove();
+          remove(e.shiftKey);
         }
       } else if (!mod && k === 'i') setIn();
       else if (!mod && k === 'o') setOut();
@@ -404,7 +396,7 @@ export default function App() {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('paste', onPaste);
     };
-  }, [dialog, copy, paste, split, remove, selected, cut, addTextAt, setIn, setOut, seek, length, togglePlay, importFiles, toast]);
+  }, [dialog, copy, paste, split, remove, selected, cut, addTextAt, setIn, setOut, seek, length, togglePlay, importFiles, toast, setSelected]);
 
   // drop files anywhere on the page
   useEffect(() => {
@@ -553,8 +545,8 @@ export default function App() {
           clip={selClip}
           track={selClip ? getTrack(doc, selClip.track) : undefined}
           media={selClip ? (mediaMap.get(selClip.mediaId) ?? null) : null}
-          onTrimIn={(d) => selClip && commit(trimStart(doc, selClip.id, selClip.start + d))}
-          onTrimOut={(d) => selClip && commit(trimEnd(doc, selClip.id, clipEnd(selClip) + d, mediaMap.get(selClip.mediaId)?.duration ?? selClip.out))}
+          onTrimIn={(d) => selClip && commit(trimLinked(doc,selClip.id,'l',selClip.start+d,c=>sourceLimit(c,mediaMap)))}
+          onTrimOut={(d) => selClip && commit(trimLinked(doc,selClip.id,'r',clipEnd(selClip)+d,c=>sourceLimit(c,mediaMap)))}
           onVolume={(db, done) => {
             if (!selClip || isLocked(doc, selClip.track)) return;
             const base = volBase.current ?? doc;
@@ -599,6 +591,10 @@ export default function App() {
         length={length}
         media={mediaMap}
         selected={selected}
+        selectedIds={selectedIds}
+        onSelectMany={setSelection}
+        dropMode={dropMode}
+        onDropMode={setDropMode}
         playhead={playhead}
         pps={pps}
         zoomLabel={`${ZOOM_PCT[zoomI]}%`}
@@ -608,8 +604,22 @@ export default function App() {
         onCommit={commit}
         onSeek={seek}
         onDropMedia={(m, track, t) => addToTimeline(m, track, t)}
-        onSplit={split}
-        onRemove={remove}
+        onSplit={()=>split()}
+        onBlade={()=>split(true)}
+        onRemove={()=>remove()}
+        onRipple={()=>remove(true)}
+        onCloseGap={closeSelectedGap}
+        onSeparateAudio={()=>{
+          if(!selClip)return;
+          const m=mediaMap.get(selClip.mediaId);if(!m)return;
+          const result=separateAudio(doc,selClip.id,m);
+          if(result.audioId){commit(result.doc);setSelection([result.audioId,selClip.id]);}
+        }}
+        onLink={()=>commit(linkSelection(doc,selectedIds))}
+        onUnlink={()=>{
+          const next=unlinkSelection(doc,selectedIds);
+          if(next!==doc){commit(next);setSelected(selected);}
+        }}
         onToggleSnap={() => setSnapOn((s) => !s)}
         onSetIn={setIn}
         onSetOut={setOut}
@@ -625,7 +635,7 @@ export default function App() {
         tool={tool}
         onTool={(t) => {
           setTool(t);
-          if (t === 'select') setCut(null);
+          if (t !== 'range') setCut(null);
         }}
         cut={cut}
         onCut={(c) => {

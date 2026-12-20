@@ -98,7 +98,7 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
               Used part of the source file
             </span>
             <div className="sep" />
-            {media.hasAudio ? (
+            {media.hasAudio && !clip.audioDetached ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div
                   style={{

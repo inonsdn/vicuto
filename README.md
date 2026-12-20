@@ -48,3 +48,10 @@ The built `dist/` folder is a static site that can be hosted anywhere (GitHub Pa
 - `src/engine/export.ts` – MP4 export (frame-accurate decode, mixing, encoding)
 - `src/lib/urlAudio.ts`, `src/lib/audio.ts`, `src/lib/wav.ts` – URL import and WAV conversion
 - `src/components/*` – UI (source bin, preview, clip panel, timeline, dialogs)
+
+### Precise timeline editing
+
+- Shift-click clips or drag a marquee in empty timeline space to select several; drag and delete the selection together. Linked audio/video moves, trims, splits and deletes as a pair.
+- **Ripple delete** (Shift+Delete) closes the selected duration on affected tracks; **Close gap** removes the gap before the selected clip. **Insert** drops split/open space; **Overwrite** replaces only the dropped interval; **Fit** keeps clips intact.
+- **Roll** drags a shared boundary, keeping the outer edges fixed; **Slip** drags the source window without changing the clip's timeline position or duration. **Blade all** (Ctrl+B or S) splits at the playhead on every unlocked track.
+- **Separate audio** creates a synchronized audio clip without duplicating sound. Unlink to edit clips independently, or select one video and one audio clip and choose Link. Edits that would desynchronize a linked pair require unlinking first. Locked tracks are not edited.

@@ -56,6 +56,10 @@ export interface Clip {
   muted: boolean;
   /** Size, position, crop and opacity of a video clip (missing = defaults). */
   tf?: Transform;
+  /** Audio/video pieces selected and moved as a linked pair. */
+  linkId?: string;
+  /** The audio has been separated; this clip contributes only picture. */
+  audioDetached?: boolean;
   /** Set on text clips; their mediaId is ''. */
   text?: TextStyle;
 }
