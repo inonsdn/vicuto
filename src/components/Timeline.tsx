@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Clip, Doc, MediaItem, Track, TrackId, TrackKind } from '../types';
 import { MIN_CLIP, addTrack, getTrack, isLocked, removeTrack, reorderTrack, updateTrack, clipEnd, clipLen, makeRange, snap, snapMove, snapPoints, tracksBetween, updateClip, type Cut } from '../lib/timeline';
 import { canLink, expandSelection, moveSelection, rollTrim, slipTrim, sourceLimit, trimLinked, type DropMode, type EditTool } from '../lib/editing';
+import { addMarker, MARKER_COLORS, parseTimecode, removeMarker, updateMarker } from '../lib/navigation';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToFrac, dbToGain, fmtDb, fmtPrecise, fmtShort, fracToDb } from '../lib/time';
 import { dragState } from './dragState';
@@ -46,6 +47,7 @@ interface Props {
   onClearRange: () => void;
   onLength: (delta: number) => void;
   onZoom: (dir: 1 | -1) => void;
+  onZoomFit: (width:number)=>void;
   onAddText: () => void;
   tool: EditTool;
   onTool: (t: EditTool) => void;
@@ -137,12 +139,15 @@ export function Timeline(p: Props) {
   const clipDrag = useRef<ClipDrag | null>(null);
   const rangeDrag = useRef<RangeDrag | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [markerId,setMarkerId]=useState<string|null>(null);
   const [marquee, setMarquee] = useState<{left: number; top: number; width: number; height: number} | null>(null);
   const [dropTrack, setDropTrack] = useState<TrackId | null>(null);
 
   const laneW = Math.ceil(length * pps + 80);
   const thr = 8 / pps;
   const range = doc.range;
+  const markers=doc.markers??[];
+  const marker=markers.find(m=>m.id===markerId);
 
   const ticks = useMemo(() => {
     const step = TICK_STEPS.find((s) => s * pps >= 64) ?? 3600;
@@ -155,7 +160,8 @@ export function Timeline(p: Props) {
   }, [pps, length]);
 
   const xToT = (clientX: number, el: Element) => (clientX - el.getBoundingClientRect().left) / pps;
-  const points = (exclude: string | null) => snapPoints(doc.clips, exclude, playhead, range);
+  const withMarkers=(pts:number[])=>[...pts,...markers.map(m=>m.time)];
+  const points = (exclude: string | null) => withMarkers(snapPoints(doc.clips, exclude, playhead, range));
 
   // ---- range tool: pick a part of one or more tracks ----
   function onCutDown(e: React.PointerEvent, track: TrackId) {
@@ -169,7 +175,7 @@ export function Timeline(p: Props) {
       return { track: el.dataset.lane as TrackId, top: r.top, bottom: r.bottom, left: r.left };
     });
     const left = lanes[0]?.left ?? 0;
-    const pts = snapPoints(doc.clips, null, playhead, range);
+    const pts = points(null);
     const tAt = (x: number) => {
       let t = Math.max(0, Math.min(length, (x - left) / pps));
       if (snapOn) t = snap(t, pts, thr);
@@ -259,7 +265,7 @@ export function Timeline(p: Props) {
       const track = lane?.track ?? c.track;
       if (!d.moved && Math.abs(dx) < 3 && track === c.track) return;
       let s = c.start + dx / pps;
-      if (snapOn) s = snapMove(s, clipLen(c), snapPoints(d.base.clips.filter(x => !d.ids.includes(x.id)), null, playhead, range), thr);
+      if (snapOn) s = snapMove(s, clipLen(c), withMarkers(snapPoints(d.base.clips.filter(x => !d.ids.includes(x.id)), null, playhead, range)), thr);
       next = moveSelection(d.base, d.ids, c.id, s, track);
     } else if (d.mode === 'slip') {
       next = slipTrim(d.base, c.id, dx / pps, sourceLimit(c, media));
@@ -374,7 +380,7 @@ export function Timeline(p: Props) {
     if (!d.moved && Math.abs(e.clientX - d.x0) < 3) return;
     d.moved = true;
     let t = Math.max(0, Math.min(length, xToT(e.clientX, e.currentTarget)));
-    const pts = snapPoints(doc.clips, null, playhead, null);
+    const pts = withMarkers(snapPoints(doc.clips, null, playhead, null));
     if (snapOn) t = snap(t, pts, thr);
     const r0 = d.base.range;
     let r = null;
@@ -481,6 +487,31 @@ export function Timeline(p: Props) {
             Clear
           </button>
         </div>
+        <button className="btn" onClick={()=>{const r=addMarker(doc,playhead);p.onCommit(r.doc,doc);setMarkerId(r.id);}} title="Add a named timeline marker at the playhead">Add marker</button>
+        <select className="btn track-add" aria-label="Timeline markers" value={marker?.id??''} onChange={e=>{
+          const target=markers.find(m=>m.id===e.target.value);setMarkerId(target?.id??null);if(target)p.onSeek(target.time);
+        }}>
+          <option value="">Markers ({markers.length})</option>
+          {markers.map(m=><option key={m.id} value={m.id}>{fmtPrecise(m.time)} · {m.name}</option>)}
+        </select>
+        {marker&&<div role="group" aria-label="Edit marker" className="grp">
+          <input className="btn" key={marker.id+marker.name} aria-label="Marker name" defaultValue={marker.name} maxLength={80}
+            style={{width:100}} onBlur={e=>p.onCommit(updateMarker(doc,marker.id,{name:e.currentTarget.value}),doc)}
+            onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}}/>
+          <select className="btn" aria-label="Marker color" style={{color:marker.color}} value={marker.color} onChange={e=>p.onCommit(updateMarker(doc,marker.id,{color:e.target.value}),doc)}>
+            {MARKER_COLORS.map((color,i)=><option key={color} value={color}>{['Gold','Blue','Green','Pink','Purple','Red'][i]}</option>)}
+          </select>
+          <button className="btn sm" aria-label="Remove marker" onClick={()=>{p.onCommit(removeMarker(doc,marker.id),doc);setMarkerId(null);}}>Remove marker</button>
+        </div>}
+        <form className="grp" onSubmit={e=>{
+          e.preventDefault();const input=e.currentTarget.elements.namedItem('timecode') as HTMLInputElement;
+          const value=parseTimecode(input.value);
+          if(value===null){input.setCustomValidity('Enter seconds, MM:SS or HH:MM:SS.mmm');input.reportValidity();return;}
+          input.setCustomValidity('');p.onSeek(Math.min(length,value));input.blur();
+        }}>
+          <input className="btn tc" aria-label="Go to timecode" name="timecode" placeholder={fmtPrecise(playhead)} style={{width:105}} onInput={e=>e.currentTarget.setCustomValidity('')}/>
+          <button className="btn sm" type="submit">Go</button>
+        </form>
         <div className="grow" />
         <div role="group" aria-label="Timeline length" className="grp" style={{ marginRight: 6 }}>
           <span className="lbl">Timeline length</span>
@@ -503,6 +534,7 @@ export function Timeline(p: Props) {
         <button className="btn icon s34" onClick={() => zoomButton(1)} aria-label="Zoom in" title="Zoom in (Ctrl + scroll)" style={{ fontSize: 16 }}>
           +
         </button>
+        <button className="btn" onClick={()=>{const el=scrollRef.current;if(el){el.scrollLeft=0;p.onZoomFit(el.clientWidth-HEAD-80);}}} aria-label="Zoom to fit">Fit</button>
       </div>
 
       <div className="tl-scroll" ref={scrollRef} data-testid="tl-scroll">
@@ -568,6 +600,13 @@ export function Timeline(p: Props) {
             </div>
           </div>
 
+          {markers.length>0&&<div className="tl-row">
+            <div className="tl-head" style={{height:24,paddingLeft:12,lineHeight:'24px',fontSize:11}}>Markers</div>
+            <div style={{height:24,width:laneW,position:'relative',overflow:'hidden'}}>
+              {markers.map(m=><button key={m.id} className="btn sm" style={{position:'absolute',left:m.time*pps,top:0,maxWidth:120,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',color:m.color,borderLeft:'3px solid '+m.color}}
+                aria-label={'Go to marker '+m.name} title={m.name+' · '+fmtPrecise(m.time)} onClick={()=>{setMarkerId(m.id);p.onSeek(m.time);}}>{m.name}</button>)}
+            </div>
+          </div>}
           {doc.tracks.map((tr, index) => {
             const h = TRACK_H[tr.kind];
             const video = tr.kind === 'video';
@@ -650,6 +689,7 @@ export function Timeline(p: Props) {
             );
           })}
 
+          {markers.map(m=><div key={m.id} className="overlay" aria-hidden style={{left:HEAD+m.time*pps,top:50,bottom:0,width:1,background:m.color,opacity:.45,pointerEvents:'none'}}/>)}
           {marquee && <div aria-hidden data-testid="selection-marquee" style={{ position:'absolute', ...marquee, pointerEvents:'none', background:'rgba(96,165,250,.15)', border:'1px solid #60a5fa', zIndex: 6 }} />}
           {range && <div className="overlay rangeov" aria-hidden style={{ left: HEAD + range.a * pps, width: (range.b - range.a) * pps }} />}
           <div className="overlay endzone" aria-hidden style={{ left: HEAD + length * pps }}>
@@ -660,7 +700,7 @@ export function Timeline(p: Props) {
       </div>
       <p className="shortcuts">
         <kbd>Space</kbd> play · <kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>B</kbd> blade all · <kbd>Del</kbd> remove · <kbd>Shift</kbd>+<kbd>Del</kbd> ripple · <kbd>Shift</kbd>+click or drag marquee to select multiple clips · <kbd>R</kbd> range tool (drag to pick a part, then <kbd>Del</kbd>) · <kbd>A</kbd> select tool · <kbd>T</kbd> add text · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy and paste a clip at the playhead ·{' '}
-        <kbd>I</kbd>/<kbd>O</kbd> set range (right-click the range to clear it) · drag the red playhead to scrub · <kbd>Shift</kbd>+scroll move sideways · <kbd>Ctrl</kbd>+scroll zoom · drag clip edges to trim or extend
+        <kbd>I</kbd>/<kbd>O</kbd> set range (right-click the range to clear it) · drag the red playhead to scrub · <kbd>Shift</kbd>+scroll move sideways · <kbd>Ctrl</kbd>+scroll zoom · <kbd>↑</kbd>/<kbd>↓</kbd> previous/next edit or marker · drag clip edges to trim or extend
       </p>
     </section>
   );

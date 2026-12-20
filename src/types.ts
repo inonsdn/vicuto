@@ -155,7 +155,11 @@ export interface Range {
 }
 
 /** The part of the project that undo / redo covers. */
+export interface TimelineMarker { id: string; time: number; name: string; color: string }
+
 export interface Doc {
+  /** Project-level navigation points, in timeline seconds. */
+  markers?: TimelineMarker[];
   /** Top-most layer first (also the order shown in the timeline). */
   tracks: Track[];
   clips: Clip[];
