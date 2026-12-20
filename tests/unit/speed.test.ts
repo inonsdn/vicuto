@@ -28,7 +28,7 @@ describe('clip speed', () => {
     d = trimStart(d, a.id, 3);
     expect(byId(d, a.id)).toMatchObject({ start: 3, in: 2, out: 8 });
     expect(clipEnd(byId(d, a.id))).toBe(6);
-    d = trimEnd(d, a.id, 5);
+    d = trimEnd(d, a.id, 5, media.duration);
     expect(byId(d, a.id).out).toBe(6);
     const split = splitClip(d, a.id, 4);
     expect(split.rightId).toBeTruthy();
