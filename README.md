@@ -55,3 +55,5 @@ The built `dist/` folder is a static site that can be hosted anywhere (GitHub Pa
 - **Ripple delete** (Shift+Delete) closes the selected duration on affected tracks; **Close gap** removes the gap before the selected clip. **Insert** drops split/open space; **Overwrite** replaces only the dropped interval; **Fit** keeps clips intact.
 - **Roll** drags a shared boundary, keeping the outer edges fixed; **Slip** drags the source window without changing the clip's timeline position or duration. **Blade all** (Ctrl+B or S) splits at the playhead on every unlocked track.
 - **Separate audio** creates a synchronized audio clip without duplicating sound. Unlink to edit clips independently, or select one video and one audio clip and choose Link. Edits that would desynchronize a linked pair require unlinking first. Locked tracks are not edited.
+
+- Add timeline markers at the playhead; name and color them, and choose or click one to jump to it. Markers are snap targets. Up/Down navigate edit and marker times. Enter a timecode and press Go to jump, or choose Fit to zoom the timeline to its visible width.

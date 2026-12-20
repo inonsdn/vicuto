@@ -23,6 +23,7 @@ import {
   usage,
 } from './lib/timeline';
 import { bladeAt, closeGap, deleteSelection, dropMedia, editRange, expandSelection, linkSelection, separateAudio, sourceLimit, trimLinked, unlinkSelection, type DropMode, type EditTool } from './lib/editing';
+import { nextEdit, zoomFitIndex } from './lib/navigation';
 import { ensureAudio, guessKind, probeFile } from './lib/media';
 import { mediaStore } from './lib/mediaStore';
 import { importAudioFromUrl } from './lib/urlAudio';
@@ -361,6 +362,7 @@ export default function App() {
         }
       } else if (!mod && k === 'i') setIn();
       else if (!mod && k === 'o') setOut();
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); seek(nextEdit(doc,playhead,e.key === 'ArrowUp' ? -1 : 1)); }
       else if (e.key === 'Home') seek(0);
       else if (e.key === 'End') seek(length);
       else if (!mod && k === 'r') setTool('range');
@@ -396,7 +398,7 @@ export default function App() {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('paste', onPaste);
     };
-  }, [dialog, copy, paste, split, remove, selected, cut, addTextAt, setIn, setOut, seek, length, togglePlay, importFiles, toast, setSelected]);
+  }, [dialog, copy, paste, split, remove, selected, cut, addTextAt, setIn, setOut, seek, length, togglePlay, importFiles, toast, setSelected, doc, playhead]);
 
   // drop files anywhere on the page
   useEffect(() => {
@@ -642,6 +644,7 @@ export default function App() {
           setCut(c);
           if (c) setSelected(null);
         }}
+        onZoomFit={(width)=>setZoomI(zoomFitIndex(ZOOMS,width,length))}
         onZoom={(dir) => setZoomI((i) => Math.max(0, Math.min(ZOOMS.length - 1, i + dir)))}
       />
 

@@ -1,0 +1,21 @@
+import {test,expect} from '@playwright/test';
+test('named colored markers, edit navigation, timecode jump and zoom fit',async({page})=>{
+  await page.goto('/');
+  await page.evaluate(()=>localStorage.clear());await page.reload();
+  await page.getByLabel('Go to timecode').fill('00:05.5');await page.getByRole('button',{name:'Go',exact:true}).click();
+  await expect(page.getByRole('slider',{name:'Playhead'})).toHaveAttribute('aria-valuenow','5.5');
+  await page.getByRole('button',{name:'Add marker',exact:true}).click();
+  await page.getByLabel('Marker name').fill('Intro');await page.getByLabel('Marker name').press('Enter');
+  await page.getByLabel('Marker color').selectOption('#60a5fa');
+  await expect(page.getByRole('button',{name:'Go to marker Intro'})).toBeVisible();
+  await page.getByLabel('Go to timecode').fill('10');await page.getByRole('button',{name:'Go',exact:true}).click();
+  await page.getByRole('button',{name:'Go to marker Intro'}).click();
+  await expect(page.getByRole('slider',{name:'Playhead'})).toHaveAttribute('aria-valuenow','5.5');
+  await page.keyboard.press('ArrowUp');
+  await expect(page.getByRole('slider',{name:'Playhead'})).toHaveAttribute('aria-valuenow','0');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('slider',{name:'Playhead'})).toHaveAttribute('aria-valuenow','5.5');
+  await page.getByRole('button',{name:'Zoom to fit'}).click();
+  await page.waitForTimeout(500);await page.reload();
+  await expect(page.getByRole('button',{name:'Go to marker Intro'})).toBeVisible();
+});
