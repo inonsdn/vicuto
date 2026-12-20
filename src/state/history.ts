@@ -1,4 +1,5 @@
 import type { Doc } from '../types';
+import { clampToSource } from '../lib/timeline';
 
 export interface History {
   doc: Doc;
@@ -13,6 +14,8 @@ export type HistoryAction =
   | { type: 'live'; doc: Doc } // during a drag: no undo entry
   | { type: 'undo' }
   | { type: 'redo' }
+  | { type: 'replace-source'; from: string; to: string; duration: number }
+  | { type: 'discard-source'; id: string }
   | { type: 'reset'; doc: Doc };
 
 export function historyReducer(h: History, a: HistoryAction): History {
@@ -33,6 +36,17 @@ export function historyReducer(h: History, a: HistoryAction): History {
       if (!h.future.length) return h;
       const [next, ...rest] = h.future;
       return { doc: next, past: [...h.past, h.doc], future: rest };
+    }
+    case 'replace-source': {
+      const remap = (d: Doc): Doc => {
+        const next = clampToSource(d, a.from, a.duration);
+        return { ...next, clips: next.clips.map(c => c.mediaId === a.from ? { ...c, mediaId: a.to } : c) };
+      };
+      return { doc: remap(h.doc), past: h.past.map(remap), future: h.future.map(remap) };
+    }
+    case 'discard-source': {
+      const discard = (d: Doc): Doc => ({ ...d, clips: d.clips.filter(c => c.mediaId !== a.id) });
+      return { doc: discard(h.doc), past: h.past.map(discard), future: h.future.map(discard) };
     }
     case 'reset':
       return { doc: a.doc, past: [], future: [] };

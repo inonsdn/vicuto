@@ -48,3 +48,7 @@ The built `dist/` folder is a static site that can be hosted anywhere (GitHub Pa
 - `src/engine/export.ts` – MP4 export (frame-accurate decode, mixing, encoding)
 - `src/lib/urlAudio.ts`, `src/lib/audio.ts`, `src/lib/wav.ts` – URL import and WAV conversion
 - `src/components/*` – UI (source bin, preview, clip panel, timeline, dialogs)
+
+### Local projects and backups
+
+Choose **Projects** in the editor to create, open, rename, duplicate, or delete a local project. Each project autosaves its own timeline and source list (including on project switch). Earlier single-project saves are migrated automatically. Duplicate projects share their browser-stored media without duplicating large files; changing a source in one project does not overwrite another project's file. Shared source files are deleted only when no project references them. **Export JSON** saves edits and media references, not the media files. Import that JSON to recover the timeline; in another browser you may need to relink media using Find file. Clearing site storage removes local projects and source files, so keep backups.
