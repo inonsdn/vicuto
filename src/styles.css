@@ -224,3 +224,10 @@ input[type='range'] { accent-color: var(--accent); }
 .place { display: grid; grid-template-columns: repeat(3, 26px); gap: 4px; }
 .place button { width: 26px; height: 18px; border-radius: 3px; border: 1px solid var(--line2); background: #0e1013; }
 .place button.on { background: var(--accent); border-color: var(--accent); }
+
+/* Project/master settings */
+.project-settings-form { display: flex; flex-direction: column; gap: 16px; }
+.project-setting-input { width: 100%; min-width: 0; height: 38px; }
+.project-dimensions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.project-color { display: flex; align-items: center; gap: 10px; }
+.project-color input[type="color"] { width: 50px; height: 34px; padding: 3px; background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }

@@ -56,6 +56,16 @@ describe('clip speed', () => {
     expect(d.length).toBe(48);
   });
 
+  it('keeps still images at normal virtual time and extends them without a media bound', () => {
+    const still: MediaItem = { ...media, kind: 'image', duration: 5, hasAudio: false };
+    const a = addClip(empty, still, 'V1', 2);
+    expect(setClipSpeed(a.doc, a.id, 2)).toBe(a.doc);
+    expect(clipSpeed({ ...byId(a.doc, a.id), speed: 4 })).toBe(1);
+    const extended = trimEnd(a.doc, a.id, 12, still.duration);
+    expect(clipLen(byId(extended, a.id))).toBe(10);
+    expect(clipLen(byId(trimStart(extended, a.id, 0), a.id))).toBe(12);
+  });
+
   it('clamps input, honors locked tracks, and does not change text speed', () => {
     const a = addClip(empty, media);
     expect(setClipSpeed(a.doc, a.id, NaN)).toBe(a.doc);

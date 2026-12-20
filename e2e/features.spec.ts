@@ -285,9 +285,15 @@ test('text: add, type, style, place, animate; preview and export show it', async
   await page.keyboard.press('Escape');
   await page.keyboard.press('t');
   await expect(page.getByTestId('lane-T2').getByTestId('clip')).toHaveCount(1);
+  const secondText = page.locator('#tx-content');
+  await expect(secondText).toBeFocused();
   await page.keyboard.type('Second');
+  await expect(secondText).toHaveValue('Second');
   await page.keyboard.press('Tab');
+  await expect(secondText).not.toBeFocused();
   await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('lane-T2').getByTestId('clip')).toHaveCount(1);
+  await expect(secondText).not.toHaveValue('Second');
   await page.keyboard.press('Control+z');
   await expect(page.getByTestId('lane-T2').getByTestId('clip')).toHaveCount(0);
 
