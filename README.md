@@ -19,6 +19,7 @@ A video editor that runs entirely in the browser. No server and no database: med
   - Copy and paste a clip at the playhead (Ctrl+C / Ctrl+V). Undo / redo (Ctrl+Z / Ctrl+Shift+Z).
 - **Project settings**: choose 16:9, 9:16, 1:1, 4:5, 21:9, or a custom canvas (even dimensions 16–4096 px). Pick the background color and default frame rate. Preview, selection overlays and export share these settings; undo/redo and reload preserve them. Projects from v1 or v2 migrate to v3 without changing clips or media IDs.
 - **Clip panel**: source in / out (±1 s), duration, used part of the source, volume and mute.
+- **Text and graphic overlays**: press **T** or **Add text**. Start with a preset or a composite template (name + role lower third, chapter heading, callout, or news lower third). Add and select independently styled text or vector graphic blocks in the same clip; each has its own font, size, solid or two-color gradient fill, curve, outline, background, opacity, placement and animation. Select an overlay type for built-in SVG shapes, stickers and emoji. Drag the composite in the preview to move all blocks together. Styles and graphics persist and share the preview/MP4 renderer.
 - **Export MP4**: whole timeline or the selected range, 720p / 1080p (project size) / 4K (relative to project size, capped at 4096 px), 24–60 fps, three quality levels. H.264 video and AAC audio, encoded in the browser with WebCodecs ([Mediabunny](https://mediabunny.dev)). Browsers without a native AAC encoder use a WASM one.
 
 ### Keyboard

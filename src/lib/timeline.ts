@@ -396,6 +396,6 @@ export function updateText(doc: Doc, id: string, patch: Partial<TextStyle>): Doc
   const c = doc.clips.find((x) => x.id === id);
   if (!c || !c.text || isLocked(doc, c.track)) return doc;
   const text = { ...c.text, ...patch };
-  if ((Object.keys(patch) as (keyof TextStyle)[]).every((k) => c.text![k] === text[k])) return doc;
+  if ((Object.keys(patch) as (keyof TextStyle)[]).every((k) => k === 'layers' ? JSON.stringify(c.text!.layers ?? []) === JSON.stringify(text.layers ?? []) : c.text![k] === text[k])) return doc;
   return replace(doc, { ...c, text });
 }

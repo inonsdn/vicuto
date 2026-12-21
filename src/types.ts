@@ -68,12 +68,22 @@ export interface Clip {
 export type TextAnim = 'none' | 'fade' | 'slide-up' | 'slide-down' | 'slide-left' | 'slide-right' | 'zoom' | 'pop' | 'typewriter' | 'blur';
 export type TextMotion = 'none' | 'float' | 'pulse' | 'shake' | 'scroll-up' | 'ticker' | 'spin' | 'wave';
 
+export type OverlayAssetId = 'none' | 'rectangle' | 'circle' | 'triangle' | 'arrow' | 'star' | 'heart' | 'check' | 'smile' | 'sparkles';
+
 export interface TextStyle {
   content: string;
   font: string;
   /** Size in pixels of a 1080p frame. */
   size: number;
   color: string;
+  /** Two-color linear gradient, curved baseline, and vector overlay. */
+  gradient?: boolean;
+  gradientColor?: string;
+  gradientAngle?: number;
+  curve?: number;
+  asset?: OverlayAssetId;
+  /** Additional independently styled blocks sharing this text clip's timing. */
+  layers?: TextLayer[];
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -103,11 +113,18 @@ export interface TextStyle {
   speed: number;
 }
 
+export type TextLayer = Omit<TextStyle, 'layers'>;
+
 export const DEFAULT_TEXT: TextStyle = {
   content: 'Title',
   font: 'Inter',
   size: 96,
   color: '#FFFFFF',
+  gradient: false,
+  gradientColor: '#FF7A59',
+  gradientAngle: 0,
+  curve: 0,
+  asset: 'none',
   bold: true,
   italic: false,
   underline: false,
