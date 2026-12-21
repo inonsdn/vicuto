@@ -39,19 +39,26 @@ function svgPath(data: string): Path2D {
 /** Rasterizes the authored SVG paths directly in preview and export. */
 export function drawOverlay(g: Ctx2D, asset: OverlayAsset, size: number, stroke?: { color: string; width: number }) {
   g.save();
-  g.translate(-size / 2, -size / 2);
-  g.scale(size / 100, size / 100);
+  // Transform the vector geometry, not the context: gradients are already defined
+  // in the text block's pixel coordinates and must not scale a second time.
+  const matrix = new DOMMatrix([size / 100, 0, 0, size / 100, -size / 2, -size / 2]);
+  const pathOf = (data: string) => {
+    const path = new Path2D();
+    path.addPath(svgPath(data), matrix);
+    return path;
+  };
+  const body = pathOf(asset.path);
   if (stroke && stroke.width > 0) {
     g.lineJoin = 'round';
-    g.lineWidth = stroke.width * 100 / size;
+    g.lineWidth = stroke.width;
     g.strokeStyle = stroke.color;
-    g.stroke(svgPath(asset.path));
+    g.stroke(body);
   }
-  g.fill(svgPath(asset.path));
+  g.fill(body);
   g.shadowColor = 'transparent';
   for (const part of asset.details ?? []) {
     g.fillStyle = part.color;
-    g.fill(svgPath(part.path));
+    g.fill(pathOf(part.path));
   }
   g.restore();
 }
