@@ -18,11 +18,12 @@ interface Props {
   onTrimOut: (delta: number) => void;
   onVolume: (db: number, commit: boolean) => void;
   onMute: () => void;
+  onDetectBeats: () => void;
   onTransform: (patch: Partial<Transform> | null, done: boolean) => void;
   onText: (patch: Partial<TextStyle>, done: boolean) => void;
 }
 
-export function Inspector({ clip, track, media, playhead, onNormalize, onFade, onVolumeKey, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText }: Props) {
+export function Inspector({ clip, track, media, playhead, onNormalize, onFade, onVolumeKey, onTrimIn, onTrimOut, onVolume, onMute, onDetectBeats, onTransform, onText }: Props) {
   const db = clip ? clipVolumeDbAt(clip, playhead) : 0;
   const inClip = clip && playhead >= clip.start - 0.001 && playhead <= clipEnd(clip) + 0.001;
   const volumeKey = clip && inClip ? volumeKeyAt(clip, playhead) : undefined;
@@ -179,6 +180,9 @@ export function Inspector({ clip, track, media, playhead, onNormalize, onFade, o
               <span className="sub" style={{ fontSize: 12.5 }}>
                 This video has no sound.
               </span>
+            )}
+            {media.hasAudio && media.available && (
+              <button className="btn sm" onClick={onDetectBeats}>Detect beats</button>
             )}
             {track?.kind === 'video' && (
               <>

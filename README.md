@@ -16,6 +16,7 @@ A video editor that runs entirely in the browser. No server and no database: med
   - **Timeline length**: grows by itself when clips (added or pasted) go past the end, or by hand with −10s / +10s.
   - **Export range**: drag on the strip above the time ruler (drag its edges or middle to adjust), or use Set in / Set out.
   - Copy and paste a clip at the playhead (Ctrl+C / Ctrl+V). Undo / redo (Ctrl+Z / Ctrl+Shift+Z).
+- **Voiceover and beats**: record a microphone take, review it and save it as a local WAV in the source bin. Analyze the active audio clip at adjustable sensitivity, then add estimated beat markers to the timeline (undoable and saved with the project).
 - **Clip panel**: source in / out (±1 s), duration, used part of the source, volume and mute.
 - **Export MP4**: whole timeline or the selected range, 720p / 1080p / 4K, 24–60 fps, three quality levels. H.264 video and AAC audio, encoded in the browser with WebCodecs ([Mediabunny](https://mediabunny.dev)). Browsers without a native AAC encoder use a WASM one.
 

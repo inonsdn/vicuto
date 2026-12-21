@@ -174,8 +174,16 @@ export interface Range {
   b: number;
 }
 
+export interface TimelineMarker {
+  id: string;
+  time: number;
+  name: string;
+  color: string;
+}
+
 /** The part of the project that undo / redo covers. */
 export interface Doc {
+  markers?: TimelineMarker[];
   /** Top-most layer first (also the order shown in the timeline). */
   tracks: Track[];
   clips: Clip[];

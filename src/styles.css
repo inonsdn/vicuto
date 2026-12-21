@@ -248,3 +248,5 @@ input[type='range'] { accent-color: var(--accent); }
 .meter-bar>div{height:100%;background:linear-gradient(90deg,#54b68c,#f2b847,#f36f6f)}
 .meter-bar>i{position:absolute;top:0;bottom:0;width:2px;max-width:100%;background:#f7e8db}
 .normalize-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+
+.voice-dot { width: 10px; height: 10px; flex-shrink: 0; border-radius: 50%; background: #FB5050; box-shadow: 0 0 10px #FB5050; }
