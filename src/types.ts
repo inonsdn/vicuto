@@ -63,6 +63,10 @@ export interface Clip {
   tf?: Transform;
   /** A timeless image with virtual in/out points (not bounded by a media duration). */
   still?: true;
+  /** Audio/video pieces selected and moved as a linked pair. */
+  linkId?: string;
+  /** The audio has been separated; this clip contributes only picture. */
+  audioDetached?: boolean;
   /** Set on text clips; their mediaId is ''. */
   text?: TextStyle;
 }

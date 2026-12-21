@@ -122,7 +122,7 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
             </span>
             </>}
             <div className="sep" />
-            {media.hasAudio ? (
+            {media.hasAudio && !clip.audioDetached ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div
                   style={{
@@ -133,7 +133,7 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
                   }}
                 >
                   <label htmlFor="clip-vol" style={{ color: 'var(--text2)' }}>
-                    {media.kind === 'video' ? 'Video sound volume' : 'Volume'}
+                    {track?.kind === 'video' ? 'Video sound volume' : 'Volume'}
                   </label>
                   <span
                     className="tc"
@@ -176,7 +176,7 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
               </div>
             ) : (
               <span className="sub" style={{ fontSize: 12.5 }}>
-                {clip.still ? 'This still image has no sound.' : 'This video has no sound.'}
+                {clip.still ? 'This still image has no sound.' : clip.audioDetached ? 'Sound has been separated to an audio clip.' : 'This video has no sound.'}
               </span>
             )}
             {track?.kind === 'video' && (
