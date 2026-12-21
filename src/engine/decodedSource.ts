@@ -19,6 +19,8 @@ export class DecodedSource {
   private playing = false;
   private looping = false;
   private seekToken = 0;
+  private seekBusy = false;
+  private sought: number | null = null;
   private dead = false;
   readonly ready: Promise<boolean>;
 
@@ -48,16 +50,11 @@ export class DecodedSource {
     if (!this.sink || this.dead) return;
     if (!playing) {
       this.stopIter();
-      const token = ++this.seekToken;
-      this.sink.getCanvas(t).then((w) => {
-        if (token !== this.seekToken || this.dead) return;
-        if (w) {
-          this.frame = w;
-          this.onFrame();
-        }
-      }, () => {});
+      if (!this.seekBusy && (this.sought === null || Math.abs(t - this.sought) > 0.0001)) this.seekLatest();
       return;
     }
+    this.seekToken++;
+    this.sought = null;
     const cur = this.frame?.timestamp ?? -1;
     if (!this.iter || t < this.iterFrom - 0.05 || t > cur + 1.5) {
       this.stopIter();
@@ -65,6 +62,22 @@ export class DecodedSource {
       this.iterFrom = t;
     }
     if (!this.looping) this.loop();
+  }
+
+  private async seekLatest() {
+    if (!this.sink || this.dead || this.seekBusy) return;
+    this.seekBusy = true;
+    try {
+      while (!this.playing && !this.dead && (this.sought === null || Math.abs(this.want - this.sought) > 0.0001)) {
+        const at = this.want;
+        this.sought = at;
+        const token = ++this.seekToken;
+        const frame = await this.sink.getCanvas(at);
+        if (this.dead || token !== this.seekToken || this.playing) break;
+        if (frame) { this.frame = frame; this.onFrame(); }
+      }
+    } catch { /* frame may be unavailable */ }
+    finally { this.seekBusy = false; }
   }
 
   private async loop() {

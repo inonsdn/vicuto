@@ -56,6 +56,12 @@ export interface Clip {
   out: number;
   /** Constant playback rate (0.25..4); absent on legacy projects means 1. Source in/out are unchanged. */
   speed?: number;
+  /** Source bounds remain sorted even when playing backward. */
+  reverse?: boolean;
+  /** Linear rate curve from start to end in timeline time. */
+  speedRamp?: { start: number; end: number };
+  /** Source frame held for a virtual duration (out - in); no audio. */
+  freezeFrame?: number;
   /** Volume in dB, -30..+12. */
   volumeDb: number;
   muted: boolean;

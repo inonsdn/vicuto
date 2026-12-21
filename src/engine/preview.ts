@@ -1,8 +1,9 @@
 import type { Clip, MediaItem, ProjectSettings, Track } from '../types';
-import { audibleClips, clipEnd, clipsAt, clipSourceTime, clipSpeed, visualClips } from '../lib/timeline';
+import { audibleClips, clipEnd, clipsAt, clipSourceTime, clipFrameTime, clipRateAt, clipSpeed, isFrozen, isReversed, visualClips } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
 import { pitchPreservedPreviewBuffer } from '../lib/speedAudio';
+import { mappedAudioBuffer, usesMappedAudio } from '../lib/mappedAudio';
 import { DecodedSource } from './decodedSource';
 import { drawClip } from './compose';
 import { settingsOf } from '../lib/projectSettings';
@@ -36,8 +37,11 @@ export class PreviewEngine {
   private sources: AudioScheduledSourceNode[] = [];
   private gains = new Map<string, GainNode>();
   private audioKey = '';
+  private mappedThrough = new Map<string, number>();
+  private shuttleRate = 1;
   private playing = false;
   private starting = false;
+  private playToken = 0;
   private startT = 0;
   private startCtx = 0;
   private startPerf = 0;
@@ -58,7 +62,7 @@ export class PreviewEngine {
   /** What the audio schedule depends on (not volume, which is changed in place). */
   private scheduleKey(clips: Clip[]) {
     return clips
-      .map((c) => `${c.id}:${c.mediaId}:${c.start}:${c.in}:${c.out}:${clipSpeed(c)}:${c.muted}:${mediaStore.get(c.mediaId)?.audio ? 1 : 0}`)
+      .map((c) => `${c.id}:${c.mediaId}:${c.start}:${c.in}:${c.out}:${clipSpeed(c)}:${c.reverse}:${c.speedRamp?.start}:${c.speedRamp?.end}:${c.freezeFrame}:${c.muted}:${mediaStore.get(c.mediaId)?.audio ? 1 : 0}`)
       .join('|');
   }
 
@@ -89,14 +93,16 @@ export class PreviewEngine {
     return this.playing;
   }
 
+  get playbackSpeed() { return this.shuttleRate; }
+
   get isStarting() {
     return this.starting;
   }
 
   currentTime() {
     if (!this.playing) return this.time;
-    if (this.ctx && this.ctx.state === 'running') return this.startT + (this.ctx.currentTime - this.startCtx);
-    return this.startT + (performance.now() - this.startPerf) / 1000;
+    if (this.ctx && this.ctx.state === 'running') return this.startT + (this.ctx.currentTime - this.startCtx) * this.shuttleRate;
+    return this.startT + (performance.now() - this.startPerf) / 1000 * this.shuttleRate;
   }
 
   seek(t: number) {
@@ -111,10 +117,13 @@ export class PreviewEngine {
     }
   }
 
-  async play(from: number) {
+  async play(from: number, shuttleRate = 1) {
     if (this.playing || this.starting) return;
-    if (from >= this.length - 0.05) from = 0;
+    this.shuttleRate = shuttleRate;
+    if (shuttleRate > 0 && from >= this.length - 0.05) from = 0;
+    if (shuttleRate < 0 && from <= 0.01) from = this.length;
     this.starting = true;
+    const token = ++this.playToken;
     this.ctx ??= new AudioContext({ latencyHint: 'interactive' });
     if (this.ctx.state !== 'running') {
       try {
@@ -123,7 +132,7 @@ export class PreviewEngine {
         /* falls back to performance clock */
       }
     }
-    if (!this.starting) return; // paused while starting
+    if (!this.starting || token !== this.playToken) return; // paused or superseded while starting
     this.starting = false;
     this.time = from;
     this.playing = true;
@@ -136,8 +145,8 @@ export class PreviewEngine {
     const tick = () => {
       if (!this.playing) return;
       let t = this.currentTime();
-      if (t >= this.length) {
-        t = this.length;
+      if (t >= this.length || (t <= 0 && this.shuttleRate < 0)) {
+        t = Math.max(0, Math.min(this.length, t));
         this.pause();
         this.time = t;
         this.onTime(t);
@@ -165,9 +174,10 @@ export class PreviewEngine {
   }
 
   pause() {
+    this.playToken++;
     this.starting = false;
     if (!this.playing) return this.time;
-    this.time = this.currentTime();
+    this.time = Math.max(0, Math.min(this.length, this.currentTime()));
     this.playing = false;
     cancelAnimationFrame(this.raf);
     this.stopAudio();
@@ -188,6 +198,7 @@ export class PreviewEngine {
     this.sources = [];
     for (const g of this.gains.values()) g.disconnect();
     this.gains.clear();
+    this.mappedThrough.clear();
     this.audioKey = '';
   }
 
@@ -196,9 +207,16 @@ export class PreviewEngine {
     const ctx = this.ctx;
     if (!ctx) return;
     const t = this.currentTime();
+    if (this.shuttleRate !== 1) {
+      this.startT = t;
+      this.startCtx = ctx.currentTime;
+      this.startPerf = performance.now();
+      this.audioKey = this.scheduleKey(this.audible);
+      return; // fast/backward shuttle monitors picture without sound
+    }
     // Prepare bounded pitch-preserved preview buffers before starting the new clock.
     const sounds = this.audible.flatMap((c) => {
-      if (clipEnd(c) <= t) return [];
+      if (clipEnd(c) <= t || usesMappedAudio(c) || isFrozen(c)) return [];
       const source = mediaStore.get(c.mediaId)?.audio;
       if (!source) return [];
       const rate = clipSpeed(c);
@@ -226,6 +244,43 @@ export class PreviewEngine {
       src.start(now + (from - t), offset, Math.min(buffer.duration - offset, (end - from) * rate));
       this.sources.push(src);
       this.gains.set(c.id, gain);
+    }
+    this.pumpMappedAudio(t);
+  }
+
+  /** Schedule bounded two-second windows of reversed/ramped audio using the shared map. */
+  private pumpMappedAudio(t: number) {
+    const ctx = this.ctx;
+    if (!ctx || this.shuttleRate !== 1) return;
+    for (const c of this.audible) {
+      if (!usesMappedAudio(c) || isFrozen(c) || clipEnd(c) <= t || c.start > t + 2) continue;
+      const source = mediaStore.get(c.mediaId)?.audio;
+      if (!source) continue;
+      const from = Math.max(t, c.start, this.mappedThrough.get(c.id) ?? 0);
+      if (from > t + 0.7 || from >= clipEnd(c) - 1e-6) continue;
+      const to = Math.min(clipEnd(c), from + 2);
+      const buffer = mappedAudioBuffer(ctx, source, c, from, to);
+      const node = ctx.createBufferSource();
+      node.buffer = buffer;
+      let gain = this.gains.get(c.id);
+      if (!gain) {
+        gain = ctx.createGain();
+        gain.gain.value = dbToGain(c.volumeDb);
+        gain.connect(ctx.destination);
+        this.gains.set(c.id, gain);
+      }
+      node.connect(gain);
+      const at = this.startCtx + (from - this.startT);
+      const delay = Math.max(0, ctx.currentTime - at);
+      if (delay < buffer.duration) {
+        node.start(Math.max(ctx.currentTime, at), delay);
+        this.sources.push(node);
+        node.onended = () => {
+          node.disconnect();
+          this.sources = this.sources.filter((item) => item !== node);
+        };
+      } else node.disconnect();
+      this.mappedThrough.set(c.id, to);
     }
   }
 
@@ -291,7 +346,7 @@ export class PreviewEngine {
       if (c.start > t && c.start - t < 1.5) {
         soon.add(c.id);
         const el = this.videoFor(c);
-        const at = this.origin(c) + c.in;
+        const at = this.origin(c) + clipFrameTime(c, c.start);
         if (el && !el.seeking && Math.abs(el.currentTime - at) > 0.05) el.currentTime = at;
       }
     }
@@ -304,7 +359,7 @@ export class PreviewEngine {
     const layers = active.map((c) => {
       const dec = this.decoded.get(c.mediaId);
       if (dec) {
-        dec.request(this.origin(c) + clipSourceTime(c, t), this.playing);
+        dec.request(this.origin(c) + clipFrameTime(c, t), this.playing && this.shuttleRate > 0 && !isReversed(c) && !isFrozen(c));
         return { c, dec, el: null };
       }
       return { c, dec: null, el: this.videoFor(c) };
@@ -379,14 +434,15 @@ export class PreviewEngine {
 
   private sync(c: Clip, el: HTMLVideoElement, t: number) {
     {
-      const target = Math.max(this.origin(c) + c.in, this.origin(c) + clipSourceTime(c, t));
-      const rate = clipSpeed(c);
-      if (this.playing) {
+      const target = this.origin(c) + clipFrameTime(c, t);
+      const signedRate = clipRateAt(c, t) * this.shuttleRate * (isReversed(c) ? -1 : 1);
+      const rate = Math.min(16, Math.max(0.0625, signedRate));
+      if (this.playing && signedRate > 0 && !isFrozen(c)) {
         const info = this.seekInfo.get(el) ?? { at: 0, latency: 0.15, started: 0 };
         this.seekInfo.set(el, info);
         const now = performance.now();
         const seekAhead = () => Math.min(this.origin(c) + c.out - 0.001, target + info.latency * rate);
-        const rateChanged = el.dataset.rate !== String(rate);
+        const rateChanged = !el.dataset.rate || Math.abs(Number(el.dataset.rate) - rate) > 0.1;
         el.dataset.rate = String(rate);
         if (el.paused || rateChanged) {
           if (Math.abs(el.currentTime - target) > 0.05 && !el.seeking) {
@@ -405,14 +461,14 @@ export class PreviewEngine {
             info.at = now;
             el.playbackRate = rate;
           } else if (Math.abs(drift) > 0.04) {
-            el.playbackRate = rate * Math.max(0.75, Math.min(1.5, 1 + drift / rate));
+            el.playbackRate = Math.min(16, rate * Math.max(0.75, Math.min(1.5, 1 + drift / rate)));
           } else {
             el.playbackRate = rate;
           }
         }
       } else {
         if (!el.paused) el.pause();
-        if (Math.abs(el.currentTime - target) > 0.01 && !el.seeking) el.currentTime = target;
+        if (Math.abs(el.currentTime - target) > 0.005 && !el.seeking) el.currentTime = target;
       }
     }
   }

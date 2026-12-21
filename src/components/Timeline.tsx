@@ -240,7 +240,7 @@ export function Timeline(p: Props) {
     } else if (d.mode === 'l') {
       let s = c.start + dx / pps;
       if (snapOn) s = snap(s, points(c.id), thr);
-      next = trimStart(d.base, c.id, s);
+      next = trimStart(d.base, c.id, s, media.get(c.mediaId)?.duration);
     } else {
       let en = clipEnd(c) + dx / pps;
       if (snapOn) en = snap(en, points(c.id), thr);
@@ -474,13 +474,6 @@ export function Timeline(p: Props) {
               aria-valuenow={Math.round(playhead * 10) / 10}
               aria-valuetext={fmtPrecise(playhead)}
               tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  p.onSeek(Math.max(0, Math.min(length, playhead + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 5 : 1))));
-                }
-              }}
               data-testid="ruler"
             >
               {ticks.map(({ t, label }) => (

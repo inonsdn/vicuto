@@ -16,10 +16,11 @@ import {
 } from 'mediabunny';
 import { registerAacEncoder } from '@mediabunny/aac-encoder';
 import type { Clip, MediaItem, ProjectSettings, Track } from '../types';
-import { audibleClips, clipEnd, clipSourceTime, clipSpeed, neededMediaIds, visualClips } from '../lib/timeline';
+import { audibleClips, clipEnd, clipSourceTime, clipFrameTime, clipSpeed, isFrozen, isReversed, neededMediaIds, visualClips } from '../lib/timeline';
 import { ensureAudio } from '../lib/media';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
+import { mappedAudioBuffer, usesMappedAudio } from '../lib/mappedAudio';
 
 import { AUDIO_BPS, videoBitrate, type Quality, type Res, exportDimensions } from './exportOptions';
 
@@ -47,22 +48,24 @@ export async function mixAudio(clips: Clip[], t0: number, t1: number): Promise<A
   const frames = Math.max(1, Math.round((t1 - t0) * SR));
   const ctx = new OfflineAudioContext(2, frames, SR);
   for (const c of clips) {
-    if (c.muted) continue;
+    if (c.muted || isFrozen(c)) continue;
     const buf = mediaStore.get(c.mediaId)?.audio;
     if (!buf) continue;
     const s = Math.max(t0, c.start);
     const e = Math.min(t1, clipEnd(c));
     if (e <= s) continue;
-    const offset = clipSourceTime(c, s);
-    const speed = clipSpeed(c);
-    if (offset >= buf.duration) continue;
+    const mapped = usesMappedAudio(c);
+    const offset = mapped ? 0 : clipSourceTime(c, s);
+    const speed = mapped ? 1 : clipSpeed(c);
+    const buffer = mapped ? mappedAudioBuffer(ctx, buf, c, s, e) : buf;
+    if (offset >= buffer.duration) continue;
     const src = ctx.createBufferSource();
-    src.buffer = buf;
+    src.buffer = buffer;
     src.playbackRate.value = speed;
     const gain = ctx.createGain();
     gain.gain.value = dbToGain(c.volumeDb);
     src.connect(gain).connect(ctx.destination);
-    src.start(s - t0, offset, Math.min(buf.duration - offset, (e - s) * speed));
+    src.start(s - t0, offset, Math.min(buffer.duration - offset, (e - s) * speed));
   }
   return await ctx.startRendering();
 }
@@ -141,7 +144,7 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
       const origin = mediaById.get(c.mediaId)?.origin ?? Math.max(0, await input.getFirstTimestamp());
       const [lo, hi] = frameRange.get(c.id)!;
       const times: number[] = [];
-      for (let i = lo; i <= hi; i++) if (inRange(c, i)) times.push(origin + Math.max(c.in, clipSourceTime(c, o.from + i / o.fps)));
+      for (let i = lo; i <= hi; i++) if (inRange(c, i)) times.push(origin + clipFrameTime(c, o.from + i / o.fps));
       // decode at the size the clip will be drawn at (bigger when scaled up, never above the file's own size)
       const sw = await track.getDisplayWidth();
       const sh = await track.getDisplayHeight();
@@ -149,7 +152,15 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
       const width = Math.max(2, Math.round((sw * s) / 2) * 2);
       const height = Math.max(2, Math.round((sh * s) / 2) * 2);
       const sink = new CanvasSink(track, { width, height, fit: 'fill', poolSize: 2 });
-      return { input, gen: sink.canvasesAtTimestamps(times) };
+      // Reverse timestamps are not monotonic; individually request earlier frames.
+      // Decode a held frame once and reuse it.
+      const gen = isFrozen(c) ? (async function* () {
+        const frame = await sink.getCanvas(times[0]);
+        for (let i = 0; i < times.length; i++) yield frame;
+      })() : isReversed(c) ? (async function* () {
+        for (const time of times) yield await sink.getCanvas(time);
+      })() : sink.canvasesAtTimestamps(times);
+      return { input, gen };
     } catch (e) {
       input.dispose();
       throw e;

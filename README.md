@@ -51,3 +51,5 @@ The built `dist/` folder is a static site that can be hosted anywhere (GitHub Pa
 - `src/engine/export.ts` – MP4 export (frame-accurate decode, mixing, encoding)
 - `src/lib/urlAudio.ts`, `src/lib/audio.ts`, `src/lib/wav.ts` – URL import and WAV conversion
 - `src/components/*` – UI (source bin, preview, clip panel, timeline, dialogs)
+
+**Advanced retiming:** Reverse plays the selected source span backward (video and audio); insert a silent 2-second held frame at the playhead and trim it like a still. Speed ramp controls define a linear playback-rate curve from 0.25×–4×; ramp splits/cuts preserve the source curve, and constant speed can be restored to extend source handles. Reversed/ramped audio uses bounded timeline-window resampling (pitch changes). Left/Right step a project frame, Shift+Left/Right jumps one second, J and L shuttle backward/forward (repeated presses select 1×/2×/4×), and K stops; non-1× forward and reverse shuttle are silent picture monitoring.
