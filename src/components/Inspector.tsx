@@ -1,13 +1,13 @@
-import type { Clip, MediaItem, TextStyle, Transform } from '../types';
+import type { Clip, MediaItem, TextStyle, Track, Transform } from '../types';
 import { TransformPanel } from './TransformPanel';
 import { TextPanel } from './TextPanel';
-import { TRACKS } from '../types';
 import { clipLen } from '../lib/timeline';
 import { fmtDb, fmtPrecise } from '../lib/time';
 import { IMuted, ISpeaker } from './Icons';
 
 interface Props {
   clip: Clip | null;
+  track: Track | undefined;
   media: MediaItem | null;
   onTrimIn: (delta: number) => void;
   onTrimOut: (delta: number) => void;
@@ -17,17 +17,19 @@ interface Props {
   onText: (patch: Partial<TextStyle>, done: boolean) => void;
 }
 
-export function Inspector({ clip, media, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText }: Props) {
+export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText }: Props) {
   return (
     <section aria-label="Clip inspector" className="insp">
       <div className="insp-body">
         <h2 className="panel-h">Clip</h2>
-        {clip?.text ? (
+        {clip && track?.locked ? (
+          <p className="sub">{track.name} is locked. Unlock the track to edit this clip.</p>
+        ) : clip?.text ? (
           <>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <span style={{ fontSize: 15, fontWeight: 600 }}>Text</span>
               <span className="sub" style={{ fontSize: 12 }}>
-                {TRACKS.find((t) => t.id === clip.track)?.name} · starts at <span className="tc">{fmtPrecise(clip.start)}</span> · lasts{' '}
+                {track?.name} · starts at <span className="tc">{fmtPrecise(clip.start)}</span> · lasts{' '}
                 <span className="tc" data-testid="clip-dur">
                   {fmtPrecise(clipLen(clip))}
                 </span>
@@ -50,7 +52,7 @@ export function Inspector({ clip, media, onTrimIn, onTrimOut, onVolume, onMute, 
                 {media.name}
               </span>
               <span className="sub" style={{ fontSize: 12 }}>
-                {TRACKS.find((t) => t.id === clip.track)?.name} · starts at <span className="tc">{fmtPrecise(clip.start)}</span>
+                {track?.name} · starts at <span className="tc">{fmtPrecise(clip.start)}</span>
               </span>
             </div>
             <div className="insp-grid">
@@ -88,7 +90,7 @@ export function Inspector({ clip, media, onTrimIn, onTrimOut, onVolume, onMute, 
                 style={{
                   left: `${(clip.in / media.duration) * 100}%`,
                   width: `${(clipLen(clip) / media.duration) * 100}%`,
-                  background: clip.track[0] === 'V' ? '#5B85E0' : 'var(--audio)',
+                  background: track?.kind === 'video' ? '#5B85E0' : 'var(--audio)',
                 }}
               />
             </div>
@@ -153,7 +155,7 @@ export function Inspector({ clip, media, onTrimIn, onTrimOut, onVolume, onMute, 
                 This video has no sound.
               </span>
             )}
-            {clip.track[0] === 'V' && (
+            {track?.kind === 'video' && (
               <>
                 <div className="sep" />
                 <TransformPanel tf={clip.tf} onChange={onTransform} />

@@ -1,5 +1,5 @@
-import type { Clip, MediaItem } from '../types';
-import { clipEnd, clipsAt } from '../lib/timeline';
+import type { Clip, MediaItem, Track } from '../types';
+import { audibleClips, clipEnd, clipsAt, visualClips } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
 import { DecodedSource } from './decodedSource';
@@ -27,7 +27,8 @@ export class PreviewEngine {
   private retry = 0;
   private seekInfo = new WeakMap<HTMLVideoElement, SeekInfo>();
   private lastUi = 0;
-  private clips: Clip[] = [];
+  private visuals: Clip[] = [];
+  private audible: Clip[] = [];
   private media = new Map<string, MediaItem>();
   private ctx: AudioContext | null = null;
   private sources: AudioScheduledSourceNode[] = [];
@@ -58,11 +59,12 @@ export class PreviewEngine {
       .join('|');
   }
 
-  setData(clips: Clip[], media: MediaItem[], length: number) {
-    this.clips = clips;
+  setData(clips: Clip[], media: MediaItem[], length: number, tracks: Track[]) {
+    this.visuals = visualClips(clips, tracks);
+    this.audible = audibleClips(clips, tracks);
     this.media = new Map(media.map((m) => [m.id, m]));
     this.length = length;
-    const ids = new Set(clips.map((c) => c.id));
+    const ids = new Set(this.visuals.map((c) => c.id));
     for (const [id, el] of this.videos) {
       const c = clips.find((x) => x.id === id);
       const rt = c && mediaStore.get(c.mediaId);
@@ -74,8 +76,8 @@ export class PreviewEngine {
       }
     }
     if (this.playing) {
-      if (this.scheduleKey(clips) !== this.audioKey) this.restartAudio();
-      else for (const c of clips) this.gains.get(c.id)?.gain.setTargetAtTime(dbToGain(c.volumeDb), this.ctx!.currentTime, 0.02);
+      if (this.scheduleKey(this.audible) !== this.audioKey) this.restartAudio();
+      else for (const c of this.audible) this.gains.get(c.id)?.gain.setTargetAtTime(dbToGain(c.volumeDb), this.ctx!.currentTime, 0.02);
     } else this.draw(this.time);
   }
 
@@ -186,9 +188,8 @@ export class PreviewEngine {
     this.startT = t;
     this.startCtx = now;
     this.startPerf = performance.now();
-    this.audioKey = this.scheduleKey(this.clips);
-    for (const c of this.clips) {
-      if (c.muted) continue;
+    this.audioKey = this.scheduleKey(this.audible);
+    for (const c of this.audible) {
       const end = clipEnd(c);
       if (end <= t) continue;
       const m = this.media.get(c.mediaId);
@@ -253,14 +254,14 @@ export class PreviewEngine {
     this.videos.delete(id);
   }
 
-  /** Draws the frame at t (Video 1 first, Video 2 on top). */
+  /** Draws the frame at t using the shared bottom-to-top track order. */
   draw(t: number) {
     const { g, canvas } = this;
     const W = canvas.width;
     const H = canvas.height;
-    const vclips = this.clips.filter((c) => c.track[0] === 'V');
-    const active = clipsAt(vclips, t);
-    active.sort((a, b) => (a.track === 'V1' ? -1 : 1) - (b.track === 'V1' ? -1 : 1));
+    const vclips = this.visuals.filter((c) => !c.text);
+    const visible = clipsAt(this.visuals, t);
+    const active = visible.filter((c) => !c.text);
     const activeIds = new Set(active.map((c) => c.id));
     // get the next clips ready so cuts don't flash black; free elements far from the playhead
     const soon = new Set<string>();
@@ -302,16 +303,18 @@ export class PreviewEngine {
     }
     g.fillStyle = '#000';
     g.fillRect(0, 0, W, H);
-    for (const { c, el, dec } of layers) {
-      if (dec?.frame) drawClip(g, dec.frame.canvas as CanvasImageSource, dec.frame.canvas.width, dec.frame.canvas.height, W, H, c.tf);
-      else if (el && el.readyState >= 2) drawClip(g, el, el.videoWidth, el.videoHeight, W, H, c.tf);
-    }
-    // text on top: Text 1, then Text 2
-    const texts = clipsAt(
-      this.clips.filter((c) => c.track[0] === 'T'),
-      t,
-    ).sort((a, b) => (a.track === 'T1' ? -1 : 1) - (b.track === 'T1' ? -1 : 1));
-    for (const c of texts) {
+    const byId = new Map(layers.map((layer) => [layer.c.id, layer] as const));
+    for (const c of visible) {
+      if (!c.text) {
+        const layer = byId.get(c.id);
+        if (layer?.dec?.frame) {
+          const frame = layer.dec.frame.canvas;
+          drawClip(g, frame as CanvasImageSource, frame.width, frame.height, W, H, c.tf);
+        } else if (layer?.el && layer.el.readyState >= 2) {
+          drawClip(g, layer.el, layer.el.videoWidth, layer.el.videoHeight, W, H, c.tf);
+        }
+        continue;
+      }
       const st = textOf(c.text);
       if (!fontReady(st)) {
         const key = `${st.font}|${st.bold}|${st.italic}|${st.content}`;

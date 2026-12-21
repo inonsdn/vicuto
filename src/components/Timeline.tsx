@@ -1,14 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Clip, Doc, MediaItem, TrackId } from '../types';
-import { TRACKS, trackKind } from '../types';
-import { MIN_CLIP, clipEnd, clipLen, makeRange, moveClip, snap, snapMove, snapPoints, trimEnd, trimStart, tracksBetween, updateClip, type Cut } from '../lib/timeline';
+import type { Clip, Doc, MediaItem, Track, TrackId, TrackKind } from '../types';
+import { MIN_CLIP, addTrack, getTrack, isLocked, removeTrack, reorderTrack, updateTrack, clipEnd, clipLen, makeRange, moveClip, snap, snapMove, snapPoints, trimEnd, trimStart, tracksBetween, updateClip, type Cut } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToFrac, dbToGain, fmtDb, fmtPrecise, fmtShort, fracToDb } from '../lib/time';
 import { dragState } from './dragState';
 import { IMagnet, IRange, ISelect, ISplit, ITrash } from './Icons';
 import { Waveform } from './Waveform';
 
-const HEAD = 112;
+const HEAD = 178;
 const TRACK_H: Record<'video' | 'audio' | 'text', number> = { video: 100, audio: 64, text: 44 };
 const TAG_BG = { video: 'var(--video)', audio: 'var(--audio)', text: 'var(--text-clip)' };
 const TAG_INK = { video: '#fff', audio: 'var(--audio-ink)', text: '#fff' };
@@ -42,8 +41,6 @@ interface Props {
   cut: Cut | null;
   onCut: (c: Cut | null) => void;
 }
-
-const TRACK_ORDER = TRACKS.map((t) => t.id);
 
 type DragMode = 'move' | 'l' | 'r' | 'vol';
 interface ClipDrag {
@@ -173,7 +170,7 @@ export function Timeline(p: Props) {
       moved = true;
       const t = tAt(ev.clientX);
       const ln = lanes.find((l) => ev.clientY >= l.top && ev.clientY < l.bottom) ?? (ev.clientY < lanes[0].top ? lanes[0] : lanes[lanes.length - 1]);
-      p.onCut({ a: Math.min(t0, t), b: Math.max(t0, t), tracks: tracksBetween(track, ln.track, TRACK_ORDER) });
+      p.onCut({ a: Math.min(t0, t), b: Math.max(t0, t), tracks: tracksBetween(track, ln.track, doc.tracks.map((t) => t.id)).filter((id) => !isLocked(doc, id)) });
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
@@ -192,6 +189,7 @@ export function Timeline(p: Props) {
     if (p.tool === 'range') return onCutDown(e, c.track);
     e.stopPropagation();
     p.onSelect(c.id);
+    if (isLocked(doc, c.track)) return;
     const h = (e.target as HTMLElement).dataset.handle as 'l' | 'r' | 'vol' | undefined;
     let band: ClipDrag['band'];
     if (h === 'vol') {
@@ -232,7 +230,7 @@ export function Timeline(p: Props) {
     if (!d.moved && Math.abs(dx) < 3 && d.mode !== 'move') return;
     let next = d.base;
     if (d.mode === 'move') {
-      const lane = d.lanes.find((l) => e.clientY >= l.top && e.clientY < l.bottom && trackKind(l.track) === trackKind(c.track));
+      const lane = d.lanes.find((l) => e.clientY >= l.top && e.clientY < l.bottom && getTrack(d.base, l.track)?.kind === getTrack(d.base, c.track)?.kind);
       const track = lane?.track ?? c.track;
       if (!d.moved && Math.abs(dx) < 3 && track === c.track) return;
       let s = c.start + dx / pps;
@@ -336,7 +334,8 @@ export function Timeline(p: Props) {
   }
 
   const selClip = doc.clips.find((c) => c.id === selected) ?? null;
-  const canSplit = !!selClip && playhead >= selClip.start + MIN_CLIP && playhead <= clipEnd(selClip) - MIN_CLIP;
+  const canEdit = !!selClip && !isLocked(doc, selClip.track);
+  const canSplit = !!selClip && canEdit && playhead >= selClip.start + MIN_CLIP && playhead <= clipEnd(selClip) - MIN_CLIP;
 
   return (
     <section aria-label="Timeline" className="tl">
@@ -356,7 +355,7 @@ export function Timeline(p: Props) {
         <button
           className="btn danger"
           onClick={p.onRemove}
-          disabled={!selClip && !p.cut}
+          disabled={!canEdit && !p.cut}
           title={p.cut ? 'Remove the picked part, leaving a gap (Delete)' : 'Remove the selected clip from the timeline (Delete)'}
         >
           <ITrash size={14} />
@@ -364,10 +363,20 @@ export function Timeline(p: Props) {
         </button>
         {p.cut && (
           <span className="tc" style={{ fontSize: 12, color: 'var(--accent-soft)' }} data-testid="cut-label">
-            {fmtPrecise(p.cut.a)} – {fmtPrecise(p.cut.b)} · {p.cut.tracks.join(', ')}
+            {fmtPrecise(p.cut.a)} – {fmtPrecise(p.cut.b)} · {p.cut.tracks.map((id) => getTrack(doc, id)?.name ?? id).join(', ')}
           </span>
         )}
         <div className="vsep" aria-hidden />
+        <select className="btn track-add" aria-label="Add track" value="" onChange={(e) => {
+          if (!e.target.value) return;
+          p.onCommit(addTrack(doc, e.target.value as TrackKind), doc);
+          p.onCut(null);
+        }}>
+          <option value="" disabled>+ Add track</option>
+          <option value="video">Video track</option>
+          <option value="audio">Audio track</option>
+          <option value="text">Text track</option>
+        </select>
         <button className="btn" onClick={p.onAddText} title="Add a text clip at the playhead (T)">
           <span className="tglyph" aria-hidden style={{ background: 'var(--text-clip)', color: '#fff' }}>
             T
@@ -481,19 +490,30 @@ export function Timeline(p: Props) {
             </div>
           </div>
 
-          {TRACKS.map((tr) => {
+          {doc.tracks.map((tr, index) => {
             const h = TRACK_H[tr.kind];
             const video = tr.kind === 'video';
             return (
               <div className="tl-row" key={tr.id}>
-                <div className="tl-head track" style={{ height: h }}>
-                  <span className="tag tc" style={{ background: TAG_BG[tr.kind], color: TAG_INK[tr.kind] }}>
-                    {tr.id}
-                  </span>
-                  <span style={{ fontSize: 12, color: 'var(--text2)' }}>{tr.name}</span>
-                </div>
+                <TrackHeader track={tr} height={h} index={index} count={doc.tracks.length}
+                  onUpdate={(patch) => {
+                    p.onCommit(updateTrack(doc, tr.id, patch), doc);
+                    if (patch.locked) p.onCut(null);
+                  }}
+                  onMove={(dir) => {
+                    p.onCommit(reorderTrack(doc, tr.id, dir), doc);
+                    p.onCut(null);
+                  }}
+                  onRemove={() => {
+                    if (doc.clips.some((c) => c.track === tr.id) &&
+                        !window.confirm(`Remove "${tr.name}" and its clips? You can undo this.`)) return;
+                    p.onCommit(removeTrack(doc, tr.id), doc);
+                    if (selClip?.track === tr.id) p.onSelect(null);
+                    p.onCut(null);
+                  }}
+                />
                 <div
-                  className={'lane' + (dropTrack === tr.id ? ' drop' : '') + (p.tool === 'range' ? ' rangetool' : '')}
+                  className={'lane' + (dropTrack === tr.id ? ' drop' : '') + (p.tool === 'range' ? ' rangetool' : '') + (tr.locked ? ' locked' : '') + (tr.hidden ? ' hidden-track' : '')}
                   data-lane={tr.id}
                   data-testid={`lane-${tr.id}`}
                   style={{ width: laneW, height: h, background: video ? '#14171B' : tr.kind === 'text' ? '#16141B' : '#121519' }}
@@ -510,7 +530,7 @@ export function Timeline(p: Props) {
                   }}
                   onDragOver={(e) => {
                     const m = dragState.media;
-                    if (m && m.kind === tr.kind) {
+                    if (m && m.kind === tr.kind && !tr.locked) {
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'copy';
                       if (dropTrack !== tr.id) setDropTrack(tr.id);
@@ -520,7 +540,7 @@ export function Timeline(p: Props) {
                   onDrop={(e) => {
                     const m = dragState.media;
                     setDropTrack(null);
-                    if (!m || m.kind !== tr.kind) return;
+                    if (!m || m.kind !== tr.kind || tr.locked) return;
                     e.preventDefault();
                     let t = Math.max(0, xToT(e.clientX, e.currentTarget));
                     if (snapOn) t = snap(t, points(null), thr);
@@ -534,6 +554,7 @@ export function Timeline(p: Props) {
                       <ClipView
                         key={c.id}
                         clip={c}
+                        kind={tr.kind}
                         media={media.get(c.mediaId)}
                         pps={pps}
                         selected={c.id === selected}
@@ -542,7 +563,7 @@ export function Timeline(p: Props) {
                         onSelect={() => p.onSelect(c.id)}
                       />
                     ))}
-                  {p.cut && p.cut.tracks.includes(tr.id) && (
+                  {p.cut && !tr.locked && p.cut.tracks.includes(tr.id) && (
                     <div className="cutov" data-testid={`cut-${tr.id}`} style={{ left: p.cut.a * pps, width: Math.max(2, (p.cut.b - p.cut.a) * pps) }} aria-hidden />
                   )}
                 </div>
@@ -565,8 +586,53 @@ export function Timeline(p: Props) {
   );
 }
 
+interface TrackHeaderProps {
+  track: Track;
+  height: number;
+  index: number;
+  count: number;
+  onUpdate: (patch: Partial<Pick<Track, 'name' | 'muted' | 'solo' | 'hidden' | 'locked'>>) => void;
+  onMove: (dir: -1 | 1) => void;
+  onRemove: () => void;
+}
+
+function TrackHeader({ track: tr, height, index, count, onUpdate, onMove, onRemove }: TrackHeaderProps) {
+  const toggle = (key: 'muted' | 'solo' | 'hidden' | 'locked', label: string, glyph: string) => (
+    <button type="button" className="track-control" title={label} aria-label={label} aria-pressed={tr[key]}
+      onClick={() => onUpdate({ [key]: !tr[key] })}>{glyph}</button>
+  );
+  return (
+    <div className="tl-head track" style={{ height }} data-testid={`track-${tr.id}`}>
+      <div className="track-title">
+        <span className="tag tc" style={{ background: TAG_BG[tr.kind], color: TAG_INK[tr.kind] }} title={tr.kind}>
+          {tr.kind[0].toUpperCase()}
+        </span>
+        <input key={tr.name} className="track-name" aria-label={`Rename ${tr.name}`} title="Rename track"
+          defaultValue={tr.name} onBlur={(e) => {
+            const name = e.currentTarget.value.trim();
+            e.currentTarget.value = name || tr.name;
+            if (name) onUpdate({ name });
+          }} onKeyDown={(e) => {
+            if (e.key === 'Escape') e.currentTarget.value = tr.name;
+            if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+          }} />
+      </div>
+      <div className="track-controls">
+        {tr.kind !== 'text' && toggle('muted', `Mute ${tr.name}`, 'M')}
+        {tr.kind !== 'text' && toggle('solo', `Solo ${tr.name}`, 'S')}
+        {tr.kind !== 'audio' && toggle('hidden', `Hide ${tr.name}`, 'H')}
+        {toggle('locked', `Lock ${tr.name}`, 'L')}
+        <button className="track-control" aria-label={`Move ${tr.name} up`} title="Move track up" disabled={index === 0} onClick={() => onMove(-1)}>↑</button>
+        <button className="track-control" aria-label={`Move ${tr.name} down`} title="Move track down" disabled={index === count - 1} onClick={() => onMove(1)}>↓</button>
+        <button className="track-control track-remove" aria-label={`Remove ${tr.name}`} title="Remove track (and its clips)" disabled={tr.locked} onClick={onRemove}>×</button>
+      </div>
+    </div>
+  );
+}
+
 interface ClipProps {
   clip: Clip;
+  kind: TrackKind;
   media: MediaItem | undefined;
   pps: number;
   selected: boolean;
@@ -616,8 +682,8 @@ function TextClipView({ clip: c, pps, selected, dragging, onDown, onSelect }: Cl
   );
 }
 
-function MediaClipView({ clip: c, media: m, pps, selected, dragging, onDown, onSelect }: ClipProps) {
-  const video = c.track[0] === 'V';
+function MediaClipView({ clip: c, kind, media: m, pps, selected, dragging, onDown, onSelect }: ClipProps) {
+  const video = kind === 'video';
   const width = Math.max(clipLen(c) * pps - 2, 8);
   const h = video ? 87 : 51;
   const rt = m ? mediaStore.get(m.id) : undefined;

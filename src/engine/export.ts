@@ -15,8 +15,8 @@ import {
   type WrappedCanvas,
 } from 'mediabunny';
 import { registerAacEncoder } from '@mediabunny/aac-encoder';
-import type { Clip, MediaItem } from '../types';
-import { clipEnd } from '../lib/timeline';
+import type { Clip, MediaItem, Track } from '../types';
+import { audibleClips, clipEnd, neededMediaIds, visualClips } from '../lib/timeline';
 import { ensureAudio } from '../lib/media';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
@@ -25,6 +25,7 @@ import { AUDIO_BPS, videoBitrate, type Quality, type Res, RES } from './exportOp
 
 export interface ExportOptions {
   clips: Clip[];
+  tracks: Track[];
   media: MediaItem[];
   from: number;
   to: number;
@@ -76,8 +77,11 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
   const frames = Math.max(1, Math.round(duration * o.fps));
   const mediaById = new Map(o.media.map((m) => [m.id, m]));
 
+  const inScope = o.clips.filter((c) => clipEnd(c) > o.from && c.start < o.to);
+  const needed = neededMediaIds(inScope, o.tracks, o.media);
+  const audible = audibleClips(inScope, o.tracks);
   for (const m of o.media) {
-    if (o.clips.some((c) => c.mediaId === m.id) && !m.available) throw new Error(`${m.name} is missing. Import it again before exporting.`);
+    if (needed.has(m.id) && !m.available) throw new Error(`${m.name} is missing. Import it again before exporting.`);
   }
 
   const videoCodec = await getFirstEncodableVideoCodec(['avc', 'hevc', 'vp9', 'av1'], { width: W, height: H, bitrate: videoBitrate(o.res, o.quality) });
@@ -85,7 +89,7 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
   await ensureAac();
 
   // sound for every clip that has some
-  await Promise.all([...new Set(o.clips.map((c) => c.mediaId))].map((id) => mediaById.get(id)).filter(Boolean).map((m) => ensureAudio(m!)));
+  await Promise.all([...new Set(audible.map((c) => c.mediaId))].map((id) => mediaById.get(id)).filter((m) => m?.hasAudio).map((m) => ensureAudio(m!)));
 
   const canvas = new OffscreenCanvas(W, H);
   const g = canvas.getContext('2d')!;
@@ -100,12 +104,9 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
     const t = o.from + i / o.fps;
     return c.start <= t + 1e-9 && t < clipEnd(c) - 1e-9;
   };
-  const vclips = o.clips.filter((c) => c.track[0] === 'V' && clipEnd(c) > o.from && c.start < o.to);
-  const tclips = o.clips
-    .filter((c) => c.track[0] === 'T' && clipEnd(c) > o.from && c.start < o.to)
-    .sort((a, b) => (a.track === 'T1' ? 0 : 1) - (b.track === 'T1' ? 0 : 1));
-  await Promise.all(tclips.map((c) => loadFont(textOf(c.text))));
-  vclips.sort((a, b) => (a.track === 'V1' ? 0 : 1) - (b.track === 'V1' ? 0 : 1));
+  const visuals = visualClips(inScope, o.tracks);
+  const vclips = visuals.filter((c) => !c.text);
+  await Promise.all(visuals.filter((c) => c.text).map((c) => loadFont(textOf(c.text))));
   // A frame reader (decoder) is opened when its clip's first frame comes up and closed after its last one,
   // so a clip used many times never holds many decoders at once.
   interface Reader {
@@ -161,7 +162,7 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
     const pumpAudio = async (until: number) => {
       while (audioDone < Math.min(until, o.to) - 1e-9) {
         const next = Math.min(o.to, audioDone + AUDIO_CHUNK);
-        await aSource.add(await mixAudio(o.clips, audioDone, next));
+        await aSource.add(await mixAudio(audible, audioDone, next));
         audioDone = next;
       }
     };
@@ -172,8 +173,12 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
       await pumpAudio(t + AUDIO_CHUNK);
       g.fillStyle = '#000';
       g.fillRect(0, 0, W, H);
-      for (const c of vclips) {
+      for (const c of visuals) {
         if (!inRange(c, i)) continue;
+        if (c.text) {
+          drawText(g, c.text, t - c.start, clipEnd(c) - c.start, W, H);
+          continue;
+        }
         let r = readers.get(c.id);
         if (!r) {
           const opened = await openReader(c);
@@ -185,7 +190,6 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
         if (value) drawClip(g, value.canvas as CanvasImageSource, value.canvas.width, value.canvas.height, W, H, c.tf);
         if (i === frameRange.get(c.id)![1]) await closeReader(c.id);
       }
-      for (const c of tclips) if (t >= c.start - 1e-9 && t < clipEnd(c) - 1e-9) drawText(g, c.text, t - c.start, clipEnd(c) - c.start, W, H);
       await vSource.add(i / o.fps, 1 / o.fps);
       o.onProgress(i + 1, frames);
     }

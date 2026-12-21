@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
-import type { Clip, Doc, MediaItem, TrackId } from './types';
+import type { Clip, Doc, MediaItem, TrackId, TrackKind } from './types';
+import { initialTracks } from './types';
 import { historyReducer } from './state/history';
 import {
   addClip,
+  audibleClips,
+  getTrack,
+  isLocked,
+  visualClips,
   clampToSource,
   clipEnd,
   clipsAt,
@@ -42,7 +47,7 @@ import { IBack, IDownload, IFwd, ILogo, IPause, IPlay, IRedo, IToStart, IUndo, I
 const ZOOM_PCT = [1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600];
 const BASE_ZOOM = 14;
 const ZOOMS = ZOOM_PCT.map((p) => (p / 100) * BASE_ZOOM);
-const EMPTY: Doc = { clips: [], length: 60, range: null };
+const EMPTY: Doc = { tracks: initialTracks(), clips: [], length: 60, range: null };
 
 interface Toast {
   id: number;
@@ -69,7 +74,7 @@ export default function App() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [saveOk, setSaveOk] = useState(true);
   const [fileDrag, setFileDrag] = useState(false);
-  const clipboard = useRef<Clip | null>(null);
+  const clipboard = useRef<{ clip: Clip; kind: TrackKind } | null>(null);
   const volBase = useRef<Doc | null>(null);
   const tfBase = useRef<Doc | null>(null);
   const textBase = useRef<Doc | null>(null);
@@ -81,7 +86,9 @@ export default function App() {
   // a volume drag that never finished must not leak into the next edit
   useEffect(() => {
     volBase.current = null;
-  }, [selected, hist.past.length, hist.future.length]);
+    tfBase.current = null;
+    textBase.current = null;
+  }, [selected, hist.past.length, hist.future.length, doc.tracks]);
   const mediaMap = useMemo(() => new Map(media.map((m) => [m.id, m])), [media]);
   const used = useMemo(() => usage(doc.clips), [doc.clips]);
   const pps = ZOOMS[zoomI];
@@ -104,8 +111,8 @@ export default function App() {
     return () => e.destroy();
   }, []);
   useEffect(() => {
-    engine.current?.setData(doc.clips, media, length);
-  }, [doc.clips, media, length, mediaVersion]);
+    engine.current?.setData(doc.clips, media, length, doc.tracks);
+  }, [doc.clips, doc.tracks, media, length, mediaVersion]);
 
   const seek = useCallback(
     (t: number) => {
@@ -241,11 +248,15 @@ export default function App() {
   const addToTimeline = useCallback(
     (m: MediaItem, track?: TrackId, at?: number) => {
       if (!m.available) return;
-      const r = addClip(doc, m, track, at);
-      const grew = timelineLength(r.doc) > length;
-      commit(r.doc);
-      setSelected(r.id);
-      if (grew) toast(`Timeline extended to fit ${m.name}.`);
+      try {
+        const r = addClip(doc, m, track, at);
+        const grew = timelineLength(r.doc) > length;
+        commit(r.doc);
+        setSelected(r.id);
+        if (grew) toast(`Timeline extended to fit ${m.name}.`);
+      } catch (e) {
+        toast((e as Error).message, true);
+      }
     },
     [doc, length, commit, toast],
   );
@@ -272,30 +283,43 @@ export default function App() {
       return;
     }
     if (!selected) return;
-    commit(removeClip(doc, selected));
+    const next = removeClip(doc, selected);
+    if (next === doc) return;
+    commit(next);
     setSelected(null);
   }, [doc, selected, cut, commit, toast]);
   const copy = useCallback(() => {
-    if (selClip) {
-      clipboard.current = selClip;
+    const kind = selClip && getTrack(doc, selClip.track)?.kind;
+    if (selClip && kind) {
+      clipboard.current = { clip: selClip, kind };
       toast('Clip copied. Press Ctrl+V to paste it at the playhead.');
     }
-  }, [selClip, toast]);
+  }, [doc, selClip, toast]);
   const paste = useCallback(() => {
-    const c = clipboard.current;
-    if (!c || (!c.text && !mediaMap.has(c.mediaId))) return;
-    const track = selClip && selClip.track[0] === c.track[0] ? selClip.track : c.track;
-    const r = pasteClip(doc, c, playhead, track);
-    const grew = timelineLength(r.doc) > length;
-    commit(r.doc);
-    setSelected(r.id);
-    if (grew) toast('Timeline extended to fit the pasted clip.');
+    const item = clipboard.current;
+    if (!item || (!item.clip.text && !mediaMap.has(item.clip.mediaId))) return;
+    const { clip: c, kind } = item;
+    const track = selClip && getTrack(doc, selClip.track)?.kind === kind ? selClip.track : c.track;
+    try {
+      const r = pasteClip(doc, c, playhead, track, kind);
+      const grew = timelineLength(r.doc) > length;
+      commit(r.doc);
+      setSelected(r.id);
+      if (grew) toast('Timeline extended to fit the pasted clip.');
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
   }, [doc, playhead, selClip, mediaMap, length, commit, toast]);
 
   const addTextAt = useCallback(() => {
-    const r = addText(doc, playhead);
-    commit(r.doc);
-    setSelected(r.id);
+    try {
+      const r = addText(doc, playhead);
+      commit(r.doc);
+      setSelected(r.id);
+    } catch (e) {
+      toast((e as Error).message, true);
+      return;
+    }
     setTool('select');
     setCut(null);
     // let the person type right away
@@ -304,7 +328,7 @@ export default function App() {
       ta?.focus();
       ta?.select();
     }, 0);
-  }, [doc, playhead, commit]);
+  }, [doc, playhead, commit, toast]);
 
   const setIn = useCallback(() => {
     const b = doc.range?.b ?? length;
@@ -419,9 +443,10 @@ export default function App() {
   }, [importFiles]);
 
   // ---- preview info ----
-  const top = topVideoAt(doc.clips, playhead);
-  const sounding = clipsAt(doc.clips, playhead)
-    .filter((c) => !c.muted && mediaMap.get(c.mediaId)?.hasAudio && mediaMap.get(c.mediaId)?.available)
+  const top = topVideoAt(doc, playhead);
+  const visible = clipsAt(visualClips(doc.clips, doc.tracks), playhead);
+  const sounding = clipsAt(audibleClips(doc.clips, doc.tracks), playhead)
+    .filter((c) => mediaMap.get(c.mediaId)?.hasAudio && mediaMap.get(c.mediaId)?.available)
     .map((c) => mediaMap.get(c.mediaId)!.name);
   const missingCount = busy > 0 ? 0 : media.filter((m) => !m.available && !m.sourceUrl).length;
 
@@ -492,7 +517,7 @@ export default function App() {
             {top && !mediaMap.get(top.mediaId)?.available && (
               <span className="nothing">{mediaMap.get(top.mediaId)?.name ?? 'This file'} is missing. Import it again to see it.</span>
             )}
-            {!top && !clipsAt(doc.clips, playhead).some((c) => c.text) && <span className="nothing">{doc.clips.length ? 'No video at the playhead' : 'Add clips to the timeline to see them here'}</span>}
+            {!top && !visible.some((c) => c.text) && <span className="nothing">{doc.clips.length ? 'No video at the playhead' : 'Add clips to the timeline to see them here'}</span>}
             <span className="badge tc" style={{ left: 10 }}>
               {fmtTC(playhead)}
             </span>
@@ -526,11 +551,12 @@ export default function App() {
 
         <Inspector
           clip={selClip}
+          track={selClip ? getTrack(doc, selClip.track) : undefined}
           media={selClip ? (mediaMap.get(selClip.mediaId) ?? null) : null}
           onTrimIn={(d) => selClip && commit(trimStart(doc, selClip.id, selClip.start + d))}
           onTrimOut={(d) => selClip && commit(trimEnd(doc, selClip.id, clipEnd(selClip) + d, mediaMap.get(selClip.mediaId)?.duration ?? selClip.out))}
           onVolume={(db, done) => {
-            if (!selClip) return;
+            if (!selClip || isLocked(doc, selClip.track)) return;
             const base = volBase.current ?? doc;
             volBase.current = base;
             const next = updateClip(base, selClip.id, { volumeDb: db, muted: false });
@@ -541,7 +567,7 @@ export default function App() {
           }}
           onMute={() => selClip && commit(updateClip(doc, selClip.id, { muted: !selClip.muted }))}
           onText={(patch, done) => {
-            if (!selClip) return;
+            if (!selClip || isLocked(doc, selClip.track)) return;
             const base = textBase.current ?? doc;
             textBase.current = base;
             const next = updateText(base, selClip.id, patch);
@@ -552,7 +578,7 @@ export default function App() {
             } else live(next);
           }}
           onTransform={(patch, done) => {
-            if (!selClip) return;
+            if (!selClip || isLocked(doc, selClip.track)) return;
             const base = tfBase.current ?? doc;
             tfBase.current = base;
             const c = base.clips.find((x) => x.id === selClip.id);
@@ -624,7 +650,7 @@ export default function App() {
         />
       )}
       {dialog === 'export' && (
-        <ExportDialog clips={doc.clips} media={media} length={length} range={doc.range} projectName={name} onClose={() => setDialog(null)} />
+        <ExportDialog clips={doc.clips} tracks={doc.tracks} media={media} length={length} range={doc.range} projectName={name} onClose={() => setDialog(null)} />
       )}
 
       {fileDrag && <div className="dropall">Drop to import into the source bin</div>}

@@ -1,6 +1,19 @@
 export type MediaKind = 'video' | 'audio';
-export type TrackId = 'T2' | 'T1' | 'V2' | 'V1' | 'A1' | 'A2';
+export type TrackId = string;
 export type TrackKind = MediaKind | 'text';
+
+export interface Track {
+  id: TrackId;
+  name: string;
+  kind: TrackKind;
+  /** Mutes audio, including linked audio on video tracks. */
+  muted: boolean;
+  /** If any audio-capable track is soloed, only soloed tracks can sound. */
+  solo: boolean;
+  /** Hides pictures or text without muting linked audio. */
+  hidden: boolean;
+  locked: boolean;
+}
 
 export interface MediaItem {
   id: string;
@@ -43,7 +56,7 @@ export interface Clip {
   muted: boolean;
   /** Size, position, crop and opacity of a video clip (missing = defaults). */
   tf?: Transform;
-  /** Set on text clips (tracks T1/T2); their mediaId is ''. */
+  /** Set on text clips; their mediaId is ''. */
   text?: TextStyle;
 }
 
@@ -139,19 +152,22 @@ export interface Range {
 
 /** The part of the project that undo / redo covers. */
 export interface Doc {
+  /** Top-most layer first (also the order shown in the timeline). */
+  tracks: Track[];
   clips: Clip[];
   /** Manual timeline length in seconds. The real length is max(length, end of last clip). */
   length: number;
   range: Range | null;
 }
 
-export const TRACKS: { id: TrackId; name: string; kind: TrackKind }[] = [
-  { id: 'T2', name: 'Text 2', kind: 'text' },
-  { id: 'T1', name: 'Text 1', kind: 'text' },
-  { id: 'V2', name: 'Video 2', kind: 'video' },
-  { id: 'V1', name: 'Video 1', kind: 'video' },
-  { id: 'A1', name: 'Audio 1', kind: 'audio' },
-  { id: 'A2', name: 'Audio 2', kind: 'audio' },
+/** The initial and legacy v1 track layout. IDs are preserved during migration. */
+export const DEFAULT_TRACKS: Track[] = [
+  { id: 'T2', name: 'Text 2', kind: 'text', muted: false, solo: false, hidden: false, locked: false },
+  { id: 'T1', name: 'Text 1', kind: 'text', muted: false, solo: false, hidden: false, locked: false },
+  { id: 'V2', name: 'Video 2', kind: 'video', muted: false, solo: false, hidden: false, locked: false },
+  { id: 'V1', name: 'Video 1', kind: 'video', muted: false, solo: false, hidden: false, locked: false },
+  { id: 'A1', name: 'Audio 1', kind: 'audio', muted: false, solo: false, hidden: false, locked: false },
+  { id: 'A2', name: 'Audio 2', kind: 'audio', muted: false, solo: false, hidden: false, locked: false },
 ];
 
-export const trackKind = (t: TrackId): TrackKind => (t[0] === 'V' ? 'video' : t[0] === 'T' ? 'text' : 'audio');
+export const initialTracks = (): Track[] => DEFAULT_TRACKS.map((track) => ({ ...track }));

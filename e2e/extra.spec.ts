@@ -523,3 +523,79 @@ test('relink with a shorter file of another name fits the clip to it and warns',
   await expect(clip).toHaveAttribute('aria-label', /^silent\.mp4, 0:00\.0 to 0:03\.0$/);
   await expect(page.getByText(/need(s)? re-importing/)).toHaveCount(0);
 });
+
+test('dynamic video tracks reorder and hide in preview/export; lock and audio state survive reload', async ({ page }) => {
+  await shortenTo10(page);
+  const add = page.getByRole('combobox', { name: 'Add track' });
+  for (let i = 0; i < 3; i++) await add.selectOption('video');
+  const title = page.getByRole('textbox', { name: 'Rename Video 5', exact: true });
+  await expect(title).toHaveValue('Video 5');
+  const header = title.locator('xpath=../..');
+  const topLane = header.locator('xpath=..').locator('[data-lane]');
+  await importFiles(page, [gen('red.mp4'), gen('blue.mp4')]);
+  await page.getByRole('button', { name: 'Add red.mp4 to timeline' }).click();
+  await page.getByTestId('bin-item').filter({ hasText: 'blue.mp4' }).dragTo(topLane, { targetPosition: { x: 2, y: 30 } });
+  await expect(topLane.getByTestId('clip')).toHaveCount(1);
+  await seekTo(page, 1);
+  const px = () => page.getByTestId('preview-canvas').evaluate((c: HTMLCanvasElement) =>
+    [...c.getContext('2d')!.getImageData(c.width / 2, c.height / 2, 1, 1).data].slice(0, 3));
+  await expect.poll(async () => isBlue(await px())).toBe(true);
+
+  // The newly created layer moves below V1, so red now covers blue.
+  for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Move Video 5 down', exact: true }).click();
+  await expect.poll(async () => isRed(await px())).toBe(true);
+  await page.getByRole('button', { name: 'Hide Video 1', exact: true }).click();
+  await expect.poll(async () => isBlue(await px())).toBe(true);
+  await page.getByRole('button', { name: 'Hide Video 1', exact: true }).click();
+  await expect.poll(async () => isRed(await px())).toBe(true);
+  await page.getByRole('button', { name: 'Mute Video 1', exact: true }).click();
+
+  await title.fill('Overlay');
+  await title.press('Enter');
+  await page.getByRole('button', { name: 'Lock Overlay', exact: true }).click();
+  const overlayHeader = page.getByRole('textbox', { name: 'Rename Overlay', exact: true }).locator('xpath=../..');
+  const overlayLane = overlayHeader.locator('xpath=..').locator('[data-lane]');
+  await overlayLane.getByTestId('clip').click();
+  await page.keyboard.press('Delete');
+  await expect(overlayLane.getByTestId('clip')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Remove Overlay', exact: true })).toBeDisabled();
+
+  await expect.poll(() => page.evaluate(() => {
+    const p = JSON.parse(localStorage.getItem('cutline.project.v2') ?? '{}');
+    return p.doc?.tracks?.some((t: { name: string; locked: boolean }) => t.name === 'Overlay' && t.locked);
+  })).toBe(true);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Lock Overlay', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Mute Video 1', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('bin-item')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Add red.mp4 to timeline' })).toBeEnabled();
+  await seekTo(page, 1);
+  await expect.poll(async () => isRed(await px())).toBe(true);
+  const file = await exportAndDownload(page, { fps: '24' });
+  expect(isRed(frameColor(file, 1))).toBe(true);
+  expect(meanVolume(file, 0.5, 1)).toBeLessThan(-70);
+});
+
+test('a v1 saved project loads its six original tracks and migrates storage', async ({ page }) => {
+  await expect.poll(() => page.evaluate(() => !!localStorage.getItem('cutline.project.v2'))).toBe(true);
+  await page.evaluate(() => {
+    localStorage.removeItem('cutline.project.v2');
+    localStorage.setItem('cutline.project.v1', JSON.stringify({
+      name: 'Legacy cut',
+      doc: { clips: [], length: 80, range: { a: 2, b: 4 } },
+      media: [],
+    }));
+  });
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('Legacy cut');
+  await expect(page.getByTestId('tl-length')).toHaveText('1:20');
+  for (const id of ['T2', 'T1', 'V2', 'V1', 'A1', 'A2']) await expect(lane(page, id)).toHaveCount(1);
+  await expect.poll(() => page.evaluate(() => {
+    const p = JSON.parse(localStorage.getItem('cutline.project.v2') ?? '{}');
+    return p.doc?.tracks?.length;
+  })).toBe(6);
+  await page.getByRole('button', { name: 'Remove Video 2', exact: true }).click();
+  await expect(lane(page, 'V2')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(lane(page, 'V2')).toHaveCount(1);
+});

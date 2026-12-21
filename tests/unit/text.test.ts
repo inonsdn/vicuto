@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Doc } from '../../src/types';
-import { DEFAULT_TEXT } from '../../src/types';
+import { DEFAULT_TEXT, initialTracks } from '../../src/types';
 import { TEXT_IN, addText, clipEnd, removeRange, trimEnd, trimStart, updateText } from '../../src/lib/timeline';
 import { animate, textOf } from '../../src/engine/text';
 
-const empty: Doc = { clips: [], length: 60, range: null };
+const empty: Doc = { tracks: initialTracks(), clips: [], length: 60, range: null };
 
 describe('text clips', () => {
   it('adds a 5 s text at the playhead on Text 1, then Text 2 when Text 1 is busy', () => {

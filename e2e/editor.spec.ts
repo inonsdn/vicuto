@@ -235,7 +235,8 @@ test('Shift + scroll moves the timeline sideways, Ctrl + scroll zooms around the
   const zoom = () => page.getByText(/^\d+%$/).textContent();
 
   // Ctrl + scroll up zooms in; the time under the mouse stays under the mouse
-  const mx = box.x + 112 + 20 * 14; // 0:20 at 100 %
+  const headWidth = await page.getByTestId('track-V1').evaluate((el) => el.getBoundingClientRect().width);
+  const mx = box.x + headWidth + 20 * 14; // 0:20 at 100 %
   await page.mouse.move(mx, box.y + 60);
   expect(await zoom()).toBe('100%');
   await page.keyboard.down('Control');
@@ -243,7 +244,7 @@ test('Shift + scroll moves the timeline sideways, Ctrl + scroll zooms around the
   await page.keyboard.up('Control');
   await expect.poll(zoom).toBe('150%');
   const s1 = await scrollLeft();
-  expect(Math.abs(s1 + (mx - box.x) - 112 - 20 * 21)).toBeLessThan(2); // 21 px per second at 150 %
+  expect(Math.abs(s1 + (mx - box.x) - headWidth - 20 * 21)).toBeLessThan(2); // 21 px per second at 150 %
 
   // Ctrl + scroll down zooms out again
   await page.keyboard.down('Control');

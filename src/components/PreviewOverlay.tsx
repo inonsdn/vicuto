@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import type { Clip, Doc, MediaItem } from '../types';
-import { clipsAt, updateClip, updateText } from '../lib/timeline';
+import { clipsAt, isLocked, updateClip, updateText, visualClips } from '../lib/timeline';
 import { textBox, textOf } from '../engine/text';
 import { hitClip, isDefaultTf, layout, tfOf } from '../engine/compose';
 
@@ -22,12 +22,8 @@ const dims = (m: MediaItem | undefined) => [m?.width || 16, m?.height || 9] as c
 /** Box around the selected video clip in the preview; drag a picture to move it (like Final Cut's on-screen transform). */
 export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLive, onCommit }: Props) {
   const ref = useRef<SVGSVGElement>(null);
-  // top first: Text 2, Text 1, Video 2, Video 1
-  const ORDER = ['T2', 'T1', 'V2', 'V1'];
-  const visible = clipsAt(
-    doc.clips.filter((c) => c.track[0] === 'V' || c.track[0] === 'T'),
-    playhead,
-  ).sort((a, b) => ORDER.indexOf(a.track) - ORDER.indexOf(b.track));
+  // Hit-test the top-most layer first, using the same paint order as both renders.
+  const visible = clipsAt(visualClips(doc.clips, doc.tracks), playhead).reverse();
   const sel = visible.find((c) => c.id === selected) ?? null;
 
   const toFrame = (e: React.PointerEvent | PointerEvent) => {
@@ -47,7 +43,7 @@ export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLiv
       return hitClip(p.x, p.y, sw, sh, W, H, c.tf);
     };
     const target = sel && hit(sel) ? sel : visible.find(hit);
-    if (!target) return;
+    if (!target || isLocked(doc, target.track)) return;
     e.preventDefault();
     // so keyboard shortcuts (Ctrl+Z) work after a drag, even if a panel field had focus
     (document.activeElement as HTMLElement | null)?.blur?.();
@@ -80,11 +76,11 @@ export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLiv
   }
 
   let box: string | null = null;
-  if (sel?.text) {
+  if (sel?.text && !isLocked(doc, sel.track)) {
     const b = textBox(textOf(sel.text), W, H);
     const [x0, y0, x1, y1] = [b.cx - b.w / 2, b.cy - b.h / 2, b.cx + b.w / 2, b.cy + b.h / 2];
     box = `${x0},${y0} ${x1},${y0} ${x1},${y1} ${x0},${y1}`;
-  } else if (sel) {
+  } else if (sel && !isLocked(doc, sel.track)) {
     const [sw, sh] = dims(media.get(sel.mediaId));
     const t = tfOf(sel.tf);
     const L = layout(sw, sh, W, H, t);
@@ -106,7 +102,7 @@ export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLiv
       preserveAspectRatio="none"
       onPointerDown={onDown}
       data-testid="preview-overlay"
-      style={{ cursor: visible.length ? 'move' : 'default' }}
+      style={{ cursor: visible.some((c) => !isLocked(doc, c.track)) ? 'move' : 'default' }}
     >
       {box && <polygon points={box} fill="none" stroke="#fff" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeDasharray="6 4" data-testid="tf-box" />}
     </svg>

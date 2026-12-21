@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Doc, MediaItem } from '../../src/types';
+import { initialTracks } from '../../src/types';
 import {
   addClip, clipEnd, freeSlot, makeRange, moveClip, pasteClip, removeClip, setLength, snapMove, splitClip,
   timelineLength, topVideoAt, trimEnd, trimStart, usage,
@@ -7,7 +8,7 @@ import {
 
 const vid = (id: string, duration: number): MediaItem => ({ id, name: id + '.mp4', kind: 'video', duration, hasAudio: true, meta: '', size: 1, available: true });
 const aud = (id: string, duration: number): MediaItem => ({ ...vid(id, duration), kind: 'audio', name: id + '.wav' });
-const empty: Doc = { clips: [], length: 60, range: null };
+const empty: Doc = { tracks: initialTracks(), clips: [], length: 60, range: null };
 
 describe('adding clips', () => {
   it('appends to the end of the track and allows the same file many times', () => {
@@ -139,8 +140,8 @@ describe('preview order and snapping', () => {
   it('Video 2 wins over Video 1', () => {
     let d = addClip(empty, vid('low', 10), 'V1', 0).doc;
     d = addClip(d, vid('top', 5), 'V2', 2).doc;
-    expect(topVideoAt(d.clips, 3)?.mediaId).toBe('top');
-    expect(topVideoAt(d.clips, 8)?.mediaId).toBe('low');
+    expect(topVideoAt(d, 3)?.mediaId).toBe('top');
+    expect(topVideoAt(d, 8)?.mediaId).toBe('low');
   });
   it('snaps a moving clip by start or end', () => {
     expect(snapMove(9.6, 5, [10], 0.5)).toBe(10);
@@ -152,7 +153,7 @@ describe('preview order and snapping', () => {
 describe('timeline length rounding', () => {
   it('ignores tiny overhangs such as audio padding', () => {
     const m = vid('m', 10.021);
-    let d: Doc = { clips: [], length: 10, range: null };
+    let d: Doc = { tracks: initialTracks(), clips: [], length: 10, range: null };
     d = addClip(d, m).doc;
     d = addClip(d, m).doc;
     expect(timelineLength(d)).toBe(21 - 1); // 20.04 s of content -> 0:20, not 0:21

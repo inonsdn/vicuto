@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Clip, Doc } from '../../src/types';
-import { TRACKS } from '../../src/types';
+import { initialTracks } from '../../src/types';
 import { clipEnd, removeRange, tracksBetween } from '../../src/lib/timeline';
 
 const clip = (id: string, track: Clip['track'], start: number, inP: number, out: number): Clip => ({ id, mediaId: 'm', track, start, in: inP, out, volumeDb: -3, muted: false });
-const doc = (...clips: Clip[]): Doc => ({ clips, length: 60, range: null });
-const order = TRACKS.map((t) => t.id);
+const doc = (...clips: Clip[]): Doc => ({ tracks: initialTracks(), clips, length: 60, range: null });
+const order = initialTracks().map((t) => t.id);
 
 describe('removeRange (segment removal)', () => {
   it('splits a clip that covers the whole range into two, leaving a gap', () => {

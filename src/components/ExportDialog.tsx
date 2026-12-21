@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Clip, MediaItem, Range } from '../types';
+import type { Clip, MediaItem, Range, Track } from '../types';
 import { estimateMB, RES, type Quality, type Res } from '../engine/exportOptions';
 import { fmtPrecise } from '../lib/time';
-import { contentEnd } from '../lib/timeline';
+import { clipEnd, contentEnd, neededMediaIds } from '../lib/timeline';
 import { Dialog } from './Dialog';
 import { ICheck, IDownload } from './Icons';
 
 interface Props {
   clips: Clip[];
+  tracks: Track[];
   media: MediaItem[];
   length: number;
   range: Range | null;
@@ -35,7 +36,7 @@ function Opts<T extends string | number>({ label, value, options, onPick }: { la
   );
 }
 
-export function ExportDialog({ clips, media, length, range, projectName, onClose }: Props) {
+export function ExportDialog({ clips, tracks, media, length, range, projectName, onClose }: Props) {
   const [name, setName] = useState(projectName.replace(/[\\/:*?"<>|]+/g, '_') || 'export');
   const [scope, setScope] = useState<'all' | 'range'>(range ? 'range' : 'all');
   const [res, setRes] = useState<Res>('1080');
@@ -53,7 +54,8 @@ export function ExportDialog({ clips, media, length, range, projectName, onClose
   const from = scope === 'range' && range ? range.a : 0;
   const to = scope === 'range' && range ? range.b : Math.max(length, contentEnd(clips));
   const span = to - from;
-  const missing = media.filter((m) => !m.available && clips.some((c) => c.mediaId === m.id));
+  const needed = neededMediaIds(clips.filter((c) => clipEnd(c) > from && c.start < to), tracks, media);
+  const missing = media.filter((m) => !m.available && needed.has(m.id));
 
   async function start() {
     setError(null);
@@ -63,6 +65,7 @@ export function ExportDialog({ clips, media, length, range, projectName, onClose
       const { exportMp4 } = await import('../engine/export');
       const { blob, videoCodec } = await exportMp4({
         clips,
+        tracks,
         media,
         from,
         to,
