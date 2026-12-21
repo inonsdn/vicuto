@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import type { Clip, Doc, MediaItem, TrackId, TrackKind } from './types';
 import { initialTracks } from './types';
 import { historyReducer } from './state/history';
@@ -79,6 +79,12 @@ export default function App() {
   const volBase = useRef<Doc | null>(null);
   const tfBase = useRef<Doc | null>(null);
   const textBase = useRef<Doc | null>(null);
+  const pendingTextFocus=useRef(false);
+  useLayoutEffect(()=>{
+    if(!pendingTextFocus.current)return;
+    const input=document.getElementById('tx-content') as HTMLTextAreaElement|null;
+    if(input){pendingTextFocus.current=false;input.focus();input.select();}
+  },[selected]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engine = useRef<PreviewEngine | null>(null);
   const mediaVersion = useSyncExternalStore(mediaStore.subscribe, mediaStore.version);
@@ -306,6 +312,7 @@ export default function App() {
   const addTextAt = useCallback(() => {
     try {
       const r = addText(doc, playhead);
+      pendingTextFocus.current=true;
       commit(r.doc);
       setSelected(r.id);
     } catch (e) {
@@ -314,12 +321,7 @@ export default function App() {
     }
     setTool('select');
     setCut(null);
-    // let the person type right away
-    setTimeout(() => {
-      const ta = document.getElementById('tx-content') as HTMLTextAreaElement | null;
-      ta?.focus();
-      ta?.select();
-    }, 0);
+    // Focus and select the new title in a layout effect before the next input.
   }, [doc, playhead, commit, toast, setSelected]);
 
   const setIn = useCallback(() => {
