@@ -161,8 +161,16 @@ export interface ProjectSettings {
   fps: number;
 }
 
+export interface TimelineMarker {
+  id: string;
+  time: number;
+  name: string;
+  color: string;
+}
+
 /** The part of the project that undo / redo covers. */
 export interface Doc {
+  markers?: TimelineMarker[];
   /** Absent on old documents; settingsOf supplies the default. */
   settings?: ProjectSettings;
   /** Top-most layer first (also the order shown in the timeline). */

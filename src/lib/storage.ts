@@ -1,6 +1,7 @@
 import type { Doc, MediaItem, Track } from '../types';
 import { initialTracks } from '../types';
 import { settingsOf } from './projectSettings';
+import { validMarkers } from './beats';
 
 const KEY = 'cutline.project.v3';
 const PREVIOUS_KEY = 'cutline.project.v2';
@@ -33,7 +34,7 @@ export function parseProject(raw: string, legacy = false): Saved | null {
     if (!validTracks(tracks)) return null;
     const ids = new Set(tracks.map((t) => t.id));
     if (p.doc.clips.some((c) => !ids.has(c.track))) return null;
-    return { ...p, doc: { ...p.doc, tracks, settings: settingsOf(p.doc.settings) }, media: p.media.map((m) => ({ ...m, available: false })) };
+    return { ...p, doc: { ...p.doc, tracks, settings: settingsOf(p.doc.settings), ...(p.doc.markers === undefined ? {} : { markers: validMarkers(p.doc.markers) }) }, media: p.media.map((m) => ({ ...m, available: false })) };
   } catch {
     return null;
   }
@@ -54,7 +55,7 @@ export function loadProject(): Saved | null {
 
 export function saveProject(s: Saved): boolean {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ ...s, doc: { ...s.doc, settings: settingsOf(s.doc.settings) }, media: s.media.map(({ available: _a, ...m }) => m) }));
+    localStorage.setItem(KEY, JSON.stringify({ ...s, doc: { ...s.doc, settings: settingsOf(s.doc.settings), ...(s.doc.markers === undefined ? {} : { markers: validMarkers(s.doc.markers) }) }, media: s.media.map(({ available: _a, ...m }) => m) }));
     return true;
   } catch {
     return false;

@@ -16,11 +16,12 @@ interface Props {
   onFiles: (files: File[]) => unknown;
   onAdd: (m: MediaItem) => void;
   onOpenUrl: () => void;
+  onOpenVoiceover: () => void;
   onRelink: (m: MediaItem, f: File) => void;
   onRemove: (m: MediaItem) => void;
 }
 
-export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpenUrl, onRelink, onRemove }: Props) {
+export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpenUrl, onOpenVoiceover, onRelink, onRemove }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
   const [over, setOver] = useState(false);
   const relinkRef = useRef<HTMLInputElement>(null);
@@ -67,6 +68,7 @@ export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpe
             Import audio from URL
           </button>
         </div>
+        <button className="btn lg" onClick={onOpenVoiceover}>Record voiceover</button>
         <span className="hint">MP4, MOV, WebM, MP3, WAV, or drop files here</span>
       </div>
       <div role="group" aria-label="Filter" className="chips">

@@ -13,11 +13,12 @@ interface Props {
   onTrimOut: (delta: number) => void;
   onVolume: (db: number, commit: boolean) => void;
   onMute: () => void;
+  onDetectBeats: () => void;
   onTransform: (patch: Partial<Transform> | null, done: boolean) => void;
   onText: (patch: Partial<TextStyle>, done: boolean) => void;
 }
 
-export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText }: Props) {
+export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, onMute, onDetectBeats, onTransform, onText }: Props) {
   return (
     <section aria-label="Clip inspector" className="insp">
       <div className="insp-body">
@@ -154,6 +155,9 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
               <span className="sub" style={{ fontSize: 12.5 }}>
                 This video has no sound.
               </span>
+            )}
+            {media.hasAudio && media.available && (
+              <button className="btn sm" onClick={onDetectBeats}>Detect beats</button>
             )}
             {track?.kind === 'video' && (
               <>

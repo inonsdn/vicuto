@@ -42,6 +42,9 @@ import { Timeline } from './components/Timeline';
 import { AudioUrlDialog } from './components/AudioUrlDialog';
 import { ExportDialog } from './components/ExportDialog';
 import { ProjectSettingsDialog } from './components/ProjectSettingsDialog';
+import { VoiceoverDialog } from './components/VoiceoverDialog';
+import { BeatDetectionDialog } from './components/BeatDetectionDialog';
+import { addBeatMarkers } from './lib/beats';
 import { DEFAULT_PROJECT_SETTINGS, previewSize, settingsOf } from './lib/projectSettings';
 import { IBack, IDownload, IFwd, ILogo, IPause, IPlay, IRedo, IToStart, IUndo, IWarn } from './components/Icons';
 
@@ -72,7 +75,7 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [zoomI, setZoomI] = useState(ZOOMS.indexOf(BASE_ZOOM));
   const [snapOn, setSnapOn] = useState(true);
-  const [dialog, setDialog] = useState<'audio' | 'export' | 'settings' | null>(null);
+  const [dialog, setDialog] = useState<'audio' | 'export' | 'settings' | 'voiceover' | 'beats' | null>(null);
   const [busy, setBusy] = useState(saved?.media.length ?? 0); // files being restored count as busy
   const [highlight, setHighlight] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -518,6 +521,13 @@ export default function App() {
           onFiles={importFiles}
           onAdd={(m) => addToTimeline(m)}
           onOpenUrl={() => setDialog('audio')}
+          onOpenVoiceover={() => {
+            if (engine.current?.isPlaying || engine.current?.isStarting) {
+              setPlayhead(engine.current.pause());
+              setPlaying(false);
+            }
+            setDialog('voiceover');
+          }}
           onRelink={relink}
           onRemove={(m) => {
             setMedia((ms) => ms.filter((x) => x.id !== m.id));
@@ -582,6 +592,7 @@ export default function App() {
             } else live(next);
           }}
           onMute={() => selClip && commit(updateClip(doc, selClip.id, { muted: !selClip.muted }))}
+          onDetectBeats={() => setDialog('beats')}
           onText={(patch, done) => {
             if (!selClip || isLocked(doc, selClip.track)) return;
             const base = textBase.current ?? doc;
@@ -664,6 +675,19 @@ export default function App() {
           }}
           onAddToTimeline={(m) => addToTimeline(m)}
         />
+      )}
+      {dialog === 'voiceover' && (
+        <VoiceoverDialog onClose={() => setDialog(null)} onSave={async (file) => (await importFiles([file])).length > 0} />
+      )}
+      {dialog === 'beats' && selClip && mediaMap.get(selClip.mediaId) && (
+        <BeatDetectionDialog clip={selClip} media={mediaMap.get(selClip.mediaId)!} onClose={() => setDialog(null)} onApply={(times) => {
+          const result = addBeatMarkers(doc, selClip, times);
+          if (result.added) {
+            commit(result.doc);
+            toast(`Added ${result.added} beat marker${result.added === 1 ? '' : 's'}.`);
+          } else toast('No new beat markers.');
+          setDialog(null);
+        }} />
       )}
       {dialog === 'settings' && (
         <ProjectSettingsDialog settings={projectSettings} onClose={() => setDialog(null)} onApply={(next) => {
