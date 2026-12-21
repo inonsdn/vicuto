@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Clip, Doc, MediaItem, Track, TrackId, TrackKind } from '../types';
 import { mediaTrackKind } from '../types';
+import { overlayAsset } from '../engine/overlayAssets';
 import { MIN_CLIP, addTrack, getTrack, isLocked, removeTrack, reorderTrack, updateTrack, clipEnd, clipLen, makeRange, moveClip, snap, snapMove, snapPoints, trimEnd, trimStart, tracksBetween, updateClip, type Cut } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToFrac, dbToGain, fmtDb, fmtPrecise, fmtShort, fracToDb } from '../lib/time';
@@ -649,7 +650,8 @@ function ClipView(props: ClipProps) {
 
 function TextClipView({ clip: c, pps, selected, dragging, onDown, onSelect }: ClipProps) {
   const width = Math.max(clipLen(c) * pps - 2, 8);
-  const label = (c.text?.content || 'Empty text').split('\n')[0];
+  const asset = overlayAsset(c.text?.asset);
+  const label = (asset?.label ?? (c.text?.content || 'Empty text')).split('\n')[0];
   return (
     <button
       className={'clip t' + (selected ? ' sel' : '') + (dragging ? ' dragging' : '')}
@@ -662,7 +664,7 @@ function TextClipView({ clip: c, pps, selected, dragging, onDown, onSelect }: Cl
         boxShadow: selected ? '0 0 0 2px #fff' : 'inset 0 0 0 1px rgba(0,0,0,0.3)',
         zIndex: selected ? 2 : 1,
       }}
-      aria-label={`Text "${label}", ${fmtPrecise(c.start)} to ${fmtPrecise(clipEnd(c))}`}
+      aria-label={`${asset ? 'Overlay' : 'Text'} "${label}", ${fmtPrecise(c.start)} to ${fmtPrecise(clipEnd(c))}`}
       aria-pressed={selected}
       onPointerDown={(e) => onDown(e, c)}
       onKeyDown={(e) => {
@@ -673,7 +675,7 @@ function TextClipView({ clip: c, pps, selected, dragging, onDown, onSelect }: Cl
     >
       <span className="name">
         <span className="tglyph" aria-hidden>
-          T
+          {asset ? '◆' : 'T'}
         </span>{' '}
         {label}
       </span>

@@ -6,6 +6,7 @@ import { DecodedSource } from './decodedSource';
 import { drawClip } from './compose';
 import { settingsOf } from '../lib/projectSettings';
 import { drawText, fontReady, loadFont, textOf } from './text';
+import { textLayers } from '../lib/textStyles';
 
 interface SeekInfo {
   at: number; // performance.now() of the last seek while playing
@@ -334,7 +335,7 @@ export class PreviewEngine {
       }
       const st = textOf(c.text);
       if (!fontReady(st)) {
-        const key = `${st.font}|${st.bold}|${st.italic}|${st.content}`;
+        const key = JSON.stringify(textLayers(st).map(b => [b.font, b.bold, b.italic, b.content, b.asset]));
         if (!this.fontWait.has(key)) {
           this.fontWait.add(key);
           loadFont(st).then(() => {

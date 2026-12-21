@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import type { Clip, Doc, MediaItem } from '../types';
 import { clipsAt, isLocked, updateClip, updateText, visualClips } from '../lib/timeline';
 import { textBox, textOf } from '../engine/text';
+import { moveTextStyle } from '../lib/textStyles';
 import { hitClip, isDefaultTf, layout, tfOf } from '../engine/compose';
 
 import { previewSize, settingsOf } from '../lib/projectSettings';
@@ -61,7 +62,7 @@ export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLiv
       if (Math.abs(x) < 0.008) x = 0;
       if (Math.abs(y) < 0.008) y = 0;
       const tf = { ...t0, x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
-      last = target.text ? updateText(base, target.id, { x: tf.x, y: tf.y }) : updateClip(base, target.id, { tf: isDefaultTf(tf) ? undefined : tf });
+      last = target.text ? updateText(base, target.id, moveTextStyle(textOf(target.text), tf.x, tf.y)) : updateClip(base, target.id, { tf: isDefaultTf(tf) ? undefined : tf });
       onLive(last);
     };
     const up = () => {
