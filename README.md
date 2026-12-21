@@ -57,3 +57,5 @@ The built `dist/` folder is a static site that can be hosted anywhere (GitHub Pa
 - **Separate audio** creates a synchronized audio clip without duplicating sound. Unlink to edit clips independently, or select one video and one audio clip and choose Link. Edits that would desynchronize a linked pair require unlinking first. Locked tracks are not edited.
 
 - Add timeline markers at the playhead; name and color them, and choose or click one to jump to it. Markers are snap targets. Up/Down navigate edit and marker times. Enter a timecode and press Go to jump, or choose Fit to zoom the timeline to its visible width.
+
+- Press **?** for the keyboard shortcut sheet. Focus a shortcut and press a new combination to customize it; duplicates and browser-reserved chords are rejected. Right-click a clip or track for context-sensitive actions.

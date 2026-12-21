@@ -139,6 +139,26 @@ export function Timeline(p: Props) {
   const clipDrag = useRef<ClipDrag | null>(null);
   const rangeDrag = useRef<RangeDrag | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [menu,setMenu]=useState<{kind:'clip'|'track';id:string;x:number;y:number}|null>(null);
+  const menuRef=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(!menu)return;
+    const dismiss=(e:PointerEvent)=>{if(!menuRef.current?.contains(e.target as Node))setMenu(null);};
+    const key=(e:KeyboardEvent)=>{if(e.key==='Escape')setMenu(null);};
+    document.addEventListener('pointerdown',dismiss,true);document.addEventListener('keydown',key,true);
+    menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    return()=>{document.removeEventListener('pointerdown',dismiss,true);document.removeEventListener('keydown',key,true);};
+  },[menu]);
+  function showMenu(e:React.MouseEvent|React.KeyboardEvent,kind:'clip'|'track',id:string){
+    e.preventDefault();e.stopPropagation();
+    const rect=e.currentTarget.getBoundingClientRect();
+    const x='clientX' in e&&e.clientX?e.clientX:rect.left;
+    const y='clientY' in e&&e.clientY?e.clientY:rect.bottom;
+    if(kind==='clip'){
+      if(!p.selectedIds.includes(id))p.onSelectMany([id]);else p.onSelectMany([...p.selectedIds.filter(x=>x!==id),id]);
+    }
+    setMenu({kind,id,x,y});
+  }
   const [markerId,setMarkerId]=useState<string|null>(null);
   const [marquee, setMarquee] = useState<{left: number; top: number; width: number; height: number} | null>(null);
   const [dropTrack, setDropTrack] = useState<TrackId | null>(null);
@@ -613,6 +633,7 @@ export function Timeline(p: Props) {
             return (
               <div className="tl-row" key={tr.id}>
                 <TrackHeader track={tr} height={h} index={index} count={doc.tracks.length}
+                  onContextMenu={e=>showMenu(e,'track',tr.id)}
                   onUpdate={(patch) => {
                     p.onCommit(updateTrack(doc, tr.id, patch), doc);
                     if (patch.locked) p.onCut(null);
@@ -646,6 +667,7 @@ export function Timeline(p: Props) {
                     const want = e.target === e.currentTarget && nearPlayhead(e) ? 'ew-resize' : '';
                     if (el.style.cursor !== want) el.style.cursor = want;
                   }}
+                  onContextMenu={e=>{if(e.target===e.currentTarget)showMenu(e,'track',tr.id);}}
                   onDragOver={(e) => {
                     const m = dragState.media;
                     if (m && m.kind === tr.kind && !tr.locked) {
@@ -678,6 +700,7 @@ export function Timeline(p: Props) {
                         selected={p.selectedIds.includes(c.id)}
                         dragging={!!draggingId && (c.id === draggingId || p.selectedIds.includes(c.id))}
                         onDown={onClipDown}
+                        onContextMenu={e=>showMenu(e,'clip',c.id)}
                         onSelect={() => p.onSelect(c.id)}
                       />
                     ))}
@@ -698,9 +721,32 @@ export function Timeline(p: Props) {
           <div className="overlay playhead" aria-hidden style={{ left: HEAD + playhead * pps - 1 }} data-testid="playhead" />
         </div>
       </div>
+      {menu&&<div role="menu" aria-label={menu.kind==='clip'?'Clip actions':'Track actions'} ref={menuRef} onKeyDown={e=>{
+          if(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='Home'||e.key==='End'){
+            e.preventDefault();e.stopPropagation();
+            const buttons=[...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+            const i=buttons.indexOf(document.activeElement as HTMLButtonElement);
+            const next=e.key==='Home'?0:e.key==='End'?buttons.length-1:(i+(e.key==='ArrowDown'?1:buttons.length-1))%buttons.length;
+            buttons[next]?.focus();
+          }
+        }}
+        style={{position:'fixed',zIndex:40,left:Math.max(8,Math.min(menu.x,window.innerWidth-210)),top:Math.max(8,Math.min(menu.y,window.innerHeight-330)),width:195,padding:6,display:'grid',gap:3,background:'var(--panel)',border:'1px solid var(--line2)',borderRadius:7,boxShadow:'0 8px 30px #0008'}}>
+        {menu.kind==='clip'?([
+          ['Split',p.onSplit,!canSplit],['Blade all',p.onBlade,!canBlade],['Remove',p.onRemove,!canEdit],
+          ['Ripple delete',p.onRipple,!canEdit],['Close gap',p.onCloseGap,!canEdit],
+          ['Separate audio',p.onSeparateAudio,!canSeparate],['Link',p.onLink,!canLink(doc,p.selectedIds)],['Unlink',p.onUnlink,!canUnlink],
+        ] as [string,()=>void,boolean][]).map(([label,action,disabled])=><button key={label} role="menuitem" className="btn" disabled={disabled} onClick={()=>{setMenu(null);action();}}>{label}</button>):
+          (()=>{const tr=getTrack(doc,menu.id);if(!tr)return null;const items:[string,()=>void,boolean?][]=[
+            [tr.locked?'Unlock track':'Lock track',()=>p.onCommit(updateTrack(doc,tr.id,{locked:!tr.locked}),doc)],
+            ...(tr.kind!=='text'?[[tr.muted?'Unmute track':'Mute track',()=>p.onCommit(updateTrack(doc,tr.id,{muted:!tr.muted}),doc)],[tr.solo?'Unsolo track':'Solo track',()=>p.onCommit(updateTrack(doc,tr.id,{solo:!tr.solo}),doc)]] as [string,()=>void][]:[]),
+            ...(tr.kind!=='audio'?[[tr.hidden?'Show track':'Hide track',()=>p.onCommit(updateTrack(doc,tr.id,{hidden:!tr.hidden}),doc)]] as [string,()=>void][]:[]),
+            ['Move track up',()=>p.onCommit(reorderTrack(doc,tr.id,-1),doc),doc.tracks[0].id===tr.id],
+            ['Move track down',()=>p.onCommit(reorderTrack(doc,tr.id,1),doc),doc.tracks.at(-1)?.id===tr.id],
+            ['Remove track',()=>{if(!doc.clips.some(c=>c.track===tr.id)||window.confirm('Remove "'+tr.name+'" and its clips? You can undo this.'))p.onCommit(removeTrack(doc,tr.id),doc);},tr.locked]
+          ];return items.map(([label,action,disabled])=><button key={label} role="menuitem" className="btn" disabled={disabled} onClick={()=>{setMenu(null);p.onCut(null);action();}}>{label}</button>);})()}
+      </div>}
       <p className="shortcuts">
-        <kbd>Space</kbd> play · <kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>B</kbd> blade all · <kbd>Del</kbd> remove · <kbd>Shift</kbd>+<kbd>Del</kbd> ripple · <kbd>Shift</kbd>+click or drag marquee to select multiple clips · <kbd>R</kbd> range tool (drag to pick a part, then <kbd>Del</kbd>) · <kbd>A</kbd> select tool · <kbd>T</kbd> add text · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy and paste a clip at the playhead ·{' '}
-        <kbd>I</kbd>/<kbd>O</kbd> set range (right-click the range to clear it) · drag the red playhead to scrub · <kbd>Shift</kbd>+scroll move sideways · <kbd>Ctrl</kbd>+scroll zoom · <kbd>↑</kbd>/<kbd>↓</kbd> previous/next edit or marker · drag clip edges to trim or extend
+        <kbd>Shift</kbd>+click or drag a marquee to select multiple clips · drag clip edges to trim · <kbd>Shift</kbd>+scroll sideways · <kbd>Ctrl</kbd>+scroll zoom · right-click clips or tracks for actions · <kbd>?</kbd> keyboard shortcuts
       </p>
     </section>
   );
@@ -711,18 +757,19 @@ interface TrackHeaderProps {
   height: number;
   index: number;
   count: number;
+  onContextMenu: (e:React.MouseEvent|React.KeyboardEvent)=>void;
   onUpdate: (patch: Partial<Pick<Track, 'name' | 'muted' | 'solo' | 'hidden' | 'locked'>>) => void;
   onMove: (dir: -1 | 1) => void;
   onRemove: () => void;
 }
 
-function TrackHeader({ track: tr, height, index, count, onUpdate, onMove, onRemove }: TrackHeaderProps) {
+function TrackHeader({ track: tr, height, index, count, onUpdate, onMove, onRemove,onContextMenu }: TrackHeaderProps) {
   const toggle = (key: 'muted' | 'solo' | 'hidden' | 'locked', label: string, glyph: string) => (
     <button type="button" className="track-control" title={label} aria-label={label} aria-pressed={tr[key]}
       onClick={() => onUpdate({ [key]: !tr[key] })}>{glyph}</button>
   );
   return (
-    <div className="tl-head track" style={{ height }} data-testid={`track-${tr.id}`}>
+    <div className="tl-head track" style={{ height }} data-testid={`track-${tr.id}`} tabIndex={0} onContextMenu={onContextMenu} onKeyDown={e=>{if(e.shiftKey&&e.key==='F10')onContextMenu(e);}}>
       <div className="track-title">
         <span className="tag tc" style={{ background: TAG_BG[tr.kind], color: TAG_INK[tr.kind] }} title={tr.kind}>
           {tr.kind[0].toUpperCase()}
@@ -758,6 +805,7 @@ interface ClipProps {
   selected: boolean;
   dragging: boolean;
   onDown: (e: React.PointerEvent, c: Clip) => void;
+  onContextMenu:(e:React.MouseEvent|React.KeyboardEvent)=>void;
   onSelect: () => void;
 }
 
@@ -766,7 +814,7 @@ function ClipView(props: ClipProps) {
   return <MediaClipView {...props} />;
 }
 
-function TextClipView({ clip: c, pps, selected, dragging, onDown, onSelect }: ClipProps) {
+function TextClipView({ clip: c, pps, selected, dragging, onDown, onSelect,onContextMenu }: ClipProps) {
   const width = Math.max(clipLen(c) * pps - 2, 8);
   const label = (c.text?.content || 'Empty text').split('\n')[0];
   return (
@@ -784,8 +832,10 @@ function TextClipView({ clip: c, pps, selected, dragging, onDown, onSelect }: Cl
       aria-label={`Text "${label}", ${fmtPrecise(c.start)} to ${fmtPrecise(clipEnd(c))}`}
       aria-pressed={selected}
       onPointerDown={(e) => onDown(e, c)}
+      onContextMenu={onContextMenu}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') onSelect();
+        if (e.shiftKey&&e.key==='F10')onContextMenu(e);
+        else if (e.key === 'Enter') onSelect();
       }}
       data-testid="clip"
       data-clip-id={c.id}
@@ -803,7 +853,7 @@ function TextClipView({ clip: c, pps, selected, dragging, onDown, onSelect }: Cl
   );
 }
 
-function MediaClipView({ clip: c, kind, media: m, pps, selected, dragging, onDown, onSelect }: ClipProps) {
+function MediaClipView({ clip: c, kind, media: m, pps, selected, dragging, onDown, onSelect,onContextMenu }: ClipProps) {
   const video = kind === 'video';
   const width = Math.max(clipLen(c) * pps - 2, 8);
   const h = video ? 87 : 51;
@@ -838,8 +888,10 @@ function MediaClipView({ clip: c, kind, media: m, pps, selected, dragging, onDow
       aria-label={`${name}, ${fmtPrecise(c.start)} to ${fmtPrecise(clipEnd(c))}${missing ? ', file missing' : ''}`}
       aria-pressed={selected}
       onPointerDown={(e) => onDown(e, c)}
+      onContextMenu={onContextMenu}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') onSelect();
+        if (e.shiftKey&&e.key==='F10')onContextMenu(e);
+        else if (e.key === 'Enter') onSelect();
       }}
       data-testid="clip"
       data-clip-id={c.id}
