@@ -2,6 +2,9 @@ import type { Clip, MediaItem, Track } from '../types';
 import { audibleClips, clipEnd, clipsAt, visualClips } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
+import { audioOf, hasDsp, meter, normalizationGain, voiceClips } from '../lib/mixer';
+import { processedBuffer, scheduleDuck } from './audioProcessing';
+import mixerWorklet from './mixerWorklet?worker&url';
 import { hasAudioAutomation, scheduleClipGain } from '../lib/audioEnvelope';
 import { DecodedSource } from './decodedSource';
 import { drawClip } from './compose';
@@ -32,6 +35,13 @@ export class PreviewEngine {
   private audible: Clip[] = [];
   private media = new Map<string, MediaItem>();
   private ctx: AudioContext | null = null;
+  private tracks: Track[] = [];
+  private master: AnalyserNode | null = null;
+  private meterSamples = new Float32Array(2048);
+  private workletReady: Promise<boolean> | null = null;
+  private canWorklet = false;
+  private audioNodes: AudioNode[] = [];
+  onMeter: (value: {peak:number;rms:number})=>void=()=>{};
   private sources: AudioScheduledSourceNode[] = [];
   private gains = new Map<string, GainNode>();
   private audioKey = '';
@@ -55,12 +65,13 @@ export class PreviewEngine {
 
   /** What the audio schedule depends on (not volume, which is changed in place). */
   private scheduleKey(clips: Clip[]) {
-    return clips
-      .map((c) => `${c.id}:${c.mediaId}:${c.start}:${c.in}:${c.out}:${c.muted}:${JSON.stringify([c.fadeIn, c.fadeOut, c.volumeKeys, hasAudioAutomation(c) ? c.volumeDb : null])}:${mediaStore.get(c.mediaId)?.audio ? 1 : 0}`)
+    return JSON.stringify(this.tracks.map(t=>t.audio)) + clips
+      .map((c) => `${c.id}:${c.mediaId}:${c.start}:${c.in}:${c.out}:${c.muted}:${c.normalizeDb}:${JSON.stringify([c.fadeIn, c.fadeOut, c.volumeKeys, hasAudioAutomation(c) ? c.volumeDb : null])}:${mediaStore.get(c.mediaId)?.audio ? 1 : 0}`)
       .join('|');
   }
 
   setData(clips: Clip[], media: MediaItem[], length: number, tracks: Track[]) {
+    this.tracks=tracks;
     this.visuals = visualClips(clips, tracks);
     this.audible = audibleClips(clips, tracks);
     this.media = new Map(media.map((m) => [m.id, m]));
@@ -120,6 +131,13 @@ export class PreviewEngine {
         /* falls back to performance clock */
       }
     }
+    if (!this.master) {
+      this.master=this.ctx.createAnalyser();this.master.fftSize=2048;this.master.connect(this.ctx.destination);
+    }
+    if(this.ctx.audioWorklet){
+      this.workletReady??=this.ctx.audioWorklet.addModule(mixerWorklet).then(()=>true).catch(()=>false);
+      this.canWorklet=await this.workletReady;
+    }
     if (!this.starting) return; // paused while starting
     this.starting = false;
     this.time = from;
@@ -146,6 +164,8 @@ export class PreviewEngine {
       if (now - this.lastUi > 33) {
         this.lastUi = now;
         this.onTime(t);
+        this.master?.getFloatTimeDomainData(this.meterSamples);
+        this.onMeter(meter(this.meterSamples));
       }
       this.raf = requestAnimationFrame(tick);
     };
@@ -176,6 +196,9 @@ export class PreviewEngine {
     this.sources = [];
     for (const g of this.gains.values()) g.disconnect();
     this.gains.clear();
+    for(const node of this.audioNodes)node.disconnect();
+    this.audioNodes=[];
+    this.onMeter({peak:0,rms:0});
     this.audioKey = '';
   }
 
@@ -190,6 +213,7 @@ export class PreviewEngine {
     this.startCtx = now;
     this.startPerf = performance.now();
     this.audioKey = this.scheduleKey(this.audible);
+    const voices=voiceClips(this.audible.filter(c=>this.media.get(c.mediaId)?.hasAudio),this.tracks);
     for (const c of this.audible) {
       const end = clipEnd(c);
       if (end <= t) continue;
@@ -200,10 +224,22 @@ export class PreviewEngine {
       const offset = c.in + (from - c.start);
       if (offset >= buf.duration) continue;
       const src = ctx.createBufferSource();
-      src.buffer = buf;
+      const a=audioOf(this.tracks.find(track=>track.id===c.track));
+      const norm=normalizationGain(c);
+      src.buffer = this.canWorklet ? buf : processedBuffer(ctx,buf,c,a);
+      let input:AudioNode=src;
+      if(this.canWorklet&&norm!==1){
+        const normalizer=ctx.createGain();normalizer.gain.value=norm;input.connect(normalizer);input=normalizer;this.audioNodes.push(normalizer);
+      }
+      if(this.canWorklet&&hasDsp(a)){
+        const node=new AudioWorkletNode(ctx,'cutline-mixer',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{settings:a}});
+        input.connect(node);input=node;this.audioNodes.push(node);
+      }
       const gain = ctx.createGain();
       scheduleClipGain(gain.gain, c, from, end, now + (from - t));
-      src.connect(gain).connect(ctx.destination);
+      const duck=ctx.createGain();scheduleDuck(duck.gain,a,voices,from,end,now+(from-t));
+      input.connect(gain).connect(duck).connect(this.master??ctx.destination);
+      this.audioNodes.push(duck);
       src.start(now + (from - t), offset, end - from);
       this.sources.push(src);
       this.gains.set(c.id, gain);

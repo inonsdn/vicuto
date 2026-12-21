@@ -52,3 +52,5 @@ The built `dist/` folder is a static site that can be hosted anywhere (GitHub Pa
 - `src/engine/export.ts` – MP4 export (frame-accurate decode, mixing, encoding)
 - `src/lib/urlAudio.ts`, `src/lib/audio.ts`, `src/lib/wav.ts` – URL import and WAV conversion
 - `src/components/*` – UI (source bin, preview, clip panel, timeline, dialogs)
+
+**Audio mixer:** Adjust per-track level, stereo balance, three EQ bands, gate, simple noise expander, compressor and voice-triggered ducking. Master peak/RMS meter runs during playback. Normalize peak in a clip's Inspector (non-destructive, targets −1 dBFS). Noise reduction is a low-level expander, not AI isolation; ducking uses overlapping voice clips.

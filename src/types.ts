@@ -13,6 +13,22 @@ export interface Track {
   /** Hides pictures or text without muting linked audio. */
   hidden: boolean;
   locked: boolean;
+  audio?: TrackAudio;
+}
+
+export interface TrackAudio {
+  volumeDb: number;
+  pan: number;
+  lowDb: number;
+  midDb: number;
+  highDb: number;
+  gateDb: number | null;
+  reduction: number;
+  compressor: boolean;
+  thresholdDb: number;
+  ratio: number;
+  voice: boolean;
+  duckDb: number;
 }
 
 export interface MediaItem {
@@ -54,6 +70,7 @@ export interface Clip {
   /** Volume in dB, -30..+12. */
   volumeDb: number;
   muted: boolean;
+  normalizeDb?: number;
   /** Fade lengths in timeline seconds (clamped to the clip duration). */
   fadeIn?: number;
   fadeOut?: number;

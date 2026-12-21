@@ -19,6 +19,8 @@ import type { Clip, MediaItem, Track } from '../types';
 import { audibleClips, clipEnd, neededMediaIds, visualClips } from '../lib/timeline';
 import { ensureAudio } from '../lib/media';
 import { mediaStore } from '../lib/mediaStore';
+import { audioOf, voiceClips } from '../lib/mixer';
+import { processedBuffer, scheduleDuck } from './audioProcessing';
 import { scheduleClipGain } from '../lib/audioEnvelope';
 
 import { AUDIO_BPS, videoBitrate, type Quality, type Res, RES } from './exportOptions';
@@ -40,9 +42,10 @@ const SR = 48000;
 const AUDIO_CHUNK = 2; // seconds of mixed audio rendered at a time
 
 /** Mixes all audible clips for [t0, t1) of the timeline into one stereo buffer. */
-export async function mixAudio(clips: Clip[], t0: number, t1: number): Promise<AudioBuffer> {
+export async function mixAudio(clips: Clip[], t0: number, t1: number, tracks: Track[] = []): Promise<AudioBuffer> {
   const frames = Math.max(1, Math.round((t1 - t0) * SR));
   const ctx = new OfflineAudioContext(2, frames, SR);
+  const voices=voiceClips(clips,tracks);
   for (const c of clips) {
     if (c.muted) continue;
     const buf = mediaStore.get(c.mediaId)?.audio;
@@ -53,10 +56,12 @@ export async function mixAudio(clips: Clip[], t0: number, t1: number): Promise<A
     const offset = c.in + (s - c.start);
     if (offset >= buf.duration) continue;
     const src = ctx.createBufferSource();
-    src.buffer = buf;
+    const a=audioOf(tracks.find(track=>track.id===c.track));
+    src.buffer = processedBuffer(ctx,buf,c,a);
     const gain = ctx.createGain();
     scheduleClipGain(gain.gain, c, s, e, s - t0);
-    src.connect(gain).connect(ctx.destination);
+    const duck=ctx.createGain();scheduleDuck(duck.gain,a,voices,s,e,s-t0);
+    src.connect(gain).connect(duck).connect(ctx.destination);
     src.start(s - t0, offset, e - s);
   }
   return await ctx.startRendering();
@@ -162,7 +167,7 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
     const pumpAudio = async (until: number) => {
       while (audioDone < Math.min(until, o.to) - 1e-9) {
         const next = Math.min(o.to, audioDone + AUDIO_CHUNK);
-        await aSource.add(await mixAudio(audible, audioDone, next));
+        await aSource.add(await mixAudio(audible, audioDone, next,o.tracks));
         audioDone = next;
       }
     };

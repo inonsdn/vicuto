@@ -11,6 +11,7 @@ interface Props {
   track: Track | undefined;
   media: MediaItem | null;
   playhead: number;
+  onNormalize: (reset:boolean) => void;
   onFade: (edge: 'in' | 'out', seconds: number) => void;
   onVolumeKey: () => void;
   onTrimIn: (delta: number) => void;
@@ -21,7 +22,7 @@ interface Props {
   onText: (patch: Partial<TextStyle>, done: boolean) => void;
 }
 
-export function Inspector({ clip, track, media, playhead, onFade, onVolumeKey, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText }: Props) {
+export function Inspector({ clip, track, media, playhead, onNormalize, onFade, onVolumeKey, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText }: Props) {
   const db = clip ? clipVolumeDbAt(clip, playhead) : 0;
   const inClip = clip && playhead >= clip.start - 0.001 && playhead <= clipEnd(clip) + 0.001;
   const volumeKey = clip && inClip ? volumeKeyAt(clip, playhead) : undefined;
@@ -157,6 +158,9 @@ export function Inspector({ clip, track, media, playhead, onFade, onVolumeKey, o
                   <span>+12 dB</span>
                 </div>
                 <div className="audio-envelope">
+                  <div className="normalize-row"><button className="btn sm" onClick={()=>onNormalize(false)}>Normalize peak</button>
+                  <span className="tc">{(clip.normalizeDb??0).toFixed(1)} dB</span>
+                  <button className="btn sm" disabled={!clip.normalizeDb} onClick={()=>onNormalize(true)}>Reset</button></div>
                   <button className={'btn sm' + (volumeKey ? ' on' : '')} aria-label={volumeKey ? 'Remove volume keyframe' : 'Add volume keyframe'}
                     aria-pressed={!!volumeKey} disabled={!inClip} onClick={onVolumeKey}>{volumeKey ? '◆ Remove key' : '◇ Add volume key'}</button>
                   {(['in', 'out'] as const).map((edge) => (

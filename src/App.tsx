@@ -34,6 +34,8 @@ import { loadProject, saveProject } from './lib/storage';
 import { fileStore } from './lib/fileStore';
 import { fmtTC } from './lib/time';
 import { clipVolumeDbAt, removeVolumeKey, setAudioFade, setClipVolumeAt, setVolumeKey, volumeKeyAt } from './lib/audioEnvelope';
+import { peakNormalize, setNormalization } from './lib/mixer';
+import { MasterMeter, MixerDialog } from './components/MixerDialog';
 import { PreviewEngine } from './engine/preview';
 import { SourceBin } from './components/SourceBin';
 import { Inspector } from './components/Inspector';
@@ -67,9 +69,10 @@ export default function App() {
   const [selected, setSelected] = useState<string | null>(null);
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [level,setLevel]=useState({peak:0,rms:0});
   const [zoomI, setZoomI] = useState(ZOOMS.indexOf(BASE_ZOOM));
   const [snapOn, setSnapOn] = useState(true);
-  const [dialog, setDialog] = useState<'audio' | 'export' | null>(null);
+  const [dialog, setDialog] = useState<'audio' | 'export' | 'mixer' | null>(null);
   const [busy, setBusy] = useState(saved?.media.length ?? 0); // files being restored count as busy
   const [highlight, setHighlight] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -107,6 +110,7 @@ export default function App() {
   useEffect(() => {
     const e = new PreviewEngine(canvasRef.current!);
     e.onTime = (t) => setPlayhead(t);
+    e.onMeter = setLevel;
     e.onEnded = () => setPlaying(false);
     engine.current = e;
     return () => e.destroy();
@@ -479,6 +483,7 @@ export default function App() {
         <button className="btn icon" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!hist.future.length} onClick={() => dispatch({ type: 'redo' })}>
           <IRedo />
         </button>
+        <button className="btn" onClick={()=>setDialog('mixer')}>Audio mixer</button>
         <button
           className="btn primary"
           style={{ height: 36, padding: '0 16px' }}
@@ -548,6 +553,7 @@ export default function App() {
               {sounding.length ? `Sound: ${sounding.join(', ')}` : 'No sound at the playhead'}
             </span>
           </div>
+          <MasterMeter {...level}/>
         </section>
 
         <Inspector
@@ -555,6 +561,13 @@ export default function App() {
           track={selClip ? getTrack(doc, selClip.track) : undefined}
           media={selClip ? (mediaMap.get(selClip.mediaId) ?? null) : null}
           playhead={playhead}
+          onNormalize={(reset)=>{
+            if(!selClip)return;
+            if(reset){commit(setNormalization(doc,selClip.id,0));return;}
+            const buf=mediaStore.get(selClip.mediaId)?.audio;
+            if(!buf){toast('Audio is not ready. Try again after decoding.',true);return;}
+            commit(setNormalization(doc,selClip.id,peakNormalize(buf,selClip.in,selClip.out)));
+          }}
           onFade={(edge, seconds) => selClip && commit(setAudioFade(doc, selClip.id, edge, seconds))}
           onVolumeKey={() => {
             if (!selClip) return;
@@ -644,6 +657,7 @@ export default function App() {
         onZoom={(dir) => setZoomI((i) => Math.max(0, Math.min(ZOOMS.length - 1, i + dir)))}
       />
 
+      {dialog==='mixer'&&<MixerDialog doc={doc} onChange={commit} onClose={()=>setDialog(null)}/>}
       {dialog === 'audio' && (
         <AudioUrlDialog
           onClose={() => setDialog(null)}
