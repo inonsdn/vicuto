@@ -15,11 +15,13 @@ import {
   type WrappedCanvas,
 } from 'mediabunny';
 import { registerAacEncoder } from '@mediabunny/aac-encoder';
-import type { Clip, MediaItem, ProjectSettings, Track } from '../types';
-import { audibleClips, clipEnd, clipSourceTime, clipSpeed, neededMediaIds, visualClips } from '../lib/timeline';
+import type { Clip, MediaItem, ProjectSettings, Track, Transition } from '../types';
+import { audibleClips, clipEnd, clipSourceTime, neededMediaIds, visualClips } from '../lib/timeline';
 import { ensureAudio } from '../lib/media';
 import { mediaStore } from '../lib/mediaStore';
-import { dbToGain } from '../lib/time';
+import { activeAt, intersectsRange, transitionWindows, virtualTime, type TransitionWindow } from '../lib/transitions';
+import { scheduleClipAudio } from './transitionAudio';
+import { TransitionPainter } from './transitionPaint';
 
 import { AUDIO_BPS, videoBitrate, type Quality, type Res, exportDimensions } from './exportOptions';
 
@@ -29,6 +31,7 @@ export interface ExportOptions {
   settings?: ProjectSettings;
   clips: Clip[];
   tracks: Track[];
+  transitions?: Transition[];
   media: MediaItem[];
   from: number;
   to: number;
@@ -43,26 +46,14 @@ const SR = 48000;
 const AUDIO_CHUNK = 2; // seconds of mixed audio rendered at a time
 
 /** Mixes all audible clips for [t0, t1) of the timeline into one stereo buffer. */
-export async function mixAudio(clips: Clip[], t0: number, t1: number): Promise<AudioBuffer> {
+export async function mixAudio(clips: Clip[], t0: number, t1: number, windows: readonly TransitionWindow[] = [], media?: Map<string,MediaItem>): Promise<AudioBuffer> {
   const frames = Math.max(1, Math.round((t1 - t0) * SR));
   const ctx = new OfflineAudioContext(2, frames, SR);
   for (const c of clips) {
     if (c.muted) continue;
     const buf = mediaStore.get(c.mediaId)?.audio;
     if (!buf) continue;
-    const s = Math.max(t0, c.start);
-    const e = Math.min(t1, clipEnd(c));
-    if (e <= s) continue;
-    const offset = clipSourceTime(c, s);
-    const speed = clipSpeed(c);
-    if (offset >= buf.duration) continue;
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    src.playbackRate.value = speed;
-    const gain = ctx.createGain();
-    gain.gain.value = dbToGain(c.volumeDb);
-    src.connect(gain).connect(ctx.destination);
-    src.start(s - t0, offset, Math.min(buf.duration - offset, (e - s) * speed));
+    scheduleClipAudio(ctx,c,buf,windows,t0,t1,0,media?.get(c.mediaId)?.duration);
   }
   return await ctx.startRendering();
 }
@@ -83,7 +74,8 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
   const frames = Math.max(1, Math.round(duration * o.fps));
   const mediaById = new Map(o.media.map((m) => [m.id, m]));
 
-  const inScope = o.clips.filter((c) => clipEnd(c) > o.from && c.start < o.to);
+  const windows = transitionWindows(o.clips,o.transitions);
+  const inScope = o.clips.filter((c) => intersectsRange(c,windows,o.from,o.to));
   const needed = neededMediaIds(inScope, o.tracks, o.media);
   const audible = audibleClips(inScope, o.tracks);
   for (const m of o.media) {
@@ -108,9 +100,12 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
   // one frame reader per video clip in the range, fed the exact source times it needs
   const inRange = (c: Clip, i: number) => {
     const t = o.from + i / o.fps;
-    return c.start <= t + 1e-9 && t < clipEnd(c) - 1e-9;
+    return activeAt(c,windows,t);
   };
   const visuals = visualClips(inScope, o.tracks);
+  const painter = new TransitionPainter();
+  const virtual = (c: Clip,t: number) => virtualTime(c,windows,t,mediaById.get(c.mediaId)?.duration);
+  const sourceTime = (c: Clip,t: number) => Math.max(0,Math.min((mediaById.get(c.mediaId)?.duration ?? c.out)-0.001,clipSourceTime(c,virtual(c,t))));
   const vclips = visuals.filter((c) => !c.text && !c.still);
   await Promise.all(visuals.filter((c) => c.text).map((c) => loadFont(textOf(c.text))));
   // A frame reader (decoder) is opened when its clip's first frame comes up and closed after its last one,
@@ -141,7 +136,7 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
       const origin = mediaById.get(c.mediaId)?.origin ?? Math.max(0, await input.getFirstTimestamp());
       const [lo, hi] = frameRange.get(c.id)!;
       const times: number[] = [];
-      for (let i = lo; i <= hi; i++) if (inRange(c, i)) times.push(origin + Math.max(c.in, clipSourceTime(c, o.from + i / o.fps)));
+      for (let i = lo; i <= hi; i++) if (inRange(c, i)) times.push(origin + sourceTime(c,o.from+i/o.fps));
       // decode at the size the clip will be drawn at (bigger when scaled up, never above the file's own size)
       const sw = await track.getDisplayWidth();
       const sh = await track.getDisplayHeight();
@@ -168,7 +163,7 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
     const pumpAudio = async (until: number) => {
       while (audioDone < Math.min(until, o.to) - 1e-9) {
         const next = Math.min(o.to, audioDone + AUDIO_CHUNK);
-        await aSource.add(await mixAudio(audible, audioDone, next));
+        await aSource.add(await mixAudio(audible, audioDone, next,windows,mediaById));
         audioDone = next;
       }
     };
@@ -179,18 +174,9 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
       await pumpAudio(t + AUDIO_CHUNK);
       g.fillStyle = settings.background;
       g.fillRect(0, 0, W, H);
-      for (const c of visuals) {
-        if (!inRange(c, i)) continue;
-        if (c.text) {
-          drawText(g, c.text, t - c.start, clipEnd(c) - c.start, W, H);
-          continue;
-        }
-        if (c.still) {
-          const image = mediaStore.get(c.mediaId)?.image;
-          if (!image) throw new Error(`Cannot read the image ${mediaById.get(c.mediaId)?.name ?? 'file'}.`);
-          drawClip(g, image, image.width, image.height, W, H, c.tf);
-          continue;
-        }
+      const pictures = new Map<string,WrappedCanvas>();
+      for (const c of vclips) {
+        if (!inRange(c,i)) continue;
         let r = readers.get(c.id);
         if (!r) {
           const opened = await openReader(c);
@@ -199,9 +185,20 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
           r = opened;
         }
         const { value } = await r.gen.next();
-        if (value) drawClip(g, value.canvas as CanvasImageSource, value.canvas.width, value.canvas.height, W, H, c.tf);
-        if (i === frameRange.get(c.id)![1]) await closeReader(c.id);
+        if (value) pictures.set(c.id,value);
       }
+      painter.paint(g,W,H,visuals,windows,t,(g,c) => {
+        if (c.text) { drawText(g,c.text,virtual(c,t)-c.start,clipEnd(c)-c.start,W,H); return; }
+        if (c.still) {
+          const image=mediaStore.get(c.mediaId)?.image;
+          if(!image) throw new Error(`Cannot read the image ${mediaById.get(c.mediaId)?.name ?? 'file'}.`);
+          drawClip(g,image,image.width,image.height,W,H,c.tf);
+          return;
+        }
+        const value = pictures.get(c.id);
+        if (value) drawClip(g,value.canvas as CanvasImageSource,value.canvas.width,value.canvas.height,W,H,c.tf);
+      });
+      for (const c of vclips) if (i === frameRange.get(c.id)?.[1]) await closeReader(c.id);
       await vSource.add(i / o.fps, 1 / o.fps);
       o.onProgress(i + 1, frames);
     }

@@ -126,8 +126,8 @@ export default function App() {
     return () => e.destroy();
   }, []);
   useEffect(() => {
-    engine.current?.setData(doc.clips, media, length, doc.tracks, projectSettings);
-  }, [doc.clips, doc.tracks, media, length, mediaVersion, projectSettings]);
+    engine.current?.setData(doc.clips, media, length, doc.tracks, projectSettings, doc.transitions);
+  }, [doc.clips, doc.tracks, doc.transitions, media, length, mediaVersion, projectSettings]);
 
   const seek = useCallback(
     (t: number) => {
@@ -684,7 +684,7 @@ export default function App() {
         }} />
       )}
       {dialog === 'export' && (
-        <ExportDialog clips={doc.clips} tracks={doc.tracks} media={media} length={length} range={doc.range} projectName={name} settings={projectSettings} onClose={() => setDialog(null)} />
+        <ExportDialog clips={doc.clips} tracks={doc.tracks} transitions={doc.transitions} media={media} length={length} range={doc.range} projectName={name} settings={projectSettings} onClose={() => setDialog(null)} />
       )}
 
       {fileDrag && <div className="dropall">Drop to import into the source bin</div>}
