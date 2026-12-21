@@ -52,3 +52,7 @@ The built `dist/` folder is a static site that can be hosted anywhere (GitHub Pa
 ### Local projects and backups
 
 Choose **Projects** in the editor to create, open, rename, duplicate, or delete a local project. Each project autosaves its own timeline and source list (including on project switch). Earlier single-project saves are migrated automatically. Duplicate projects share their browser-stored media without duplicating large files; changing a source in one project does not overwrite another project's file. Shared source files are deleted only when no project references them. **Export JSON** saves edits and media references, not the media files. Import that JSON to recover the timeline; in another browser you may need to relink media using Find file. Clearing site storage removes local projects and source files, so keep backups.
+
+### Export formats and performance
+
+Video and audio outputs render in a dedicated worker. MP4, WebM (VP9/Opus), WAV (48 kHz stereo PCM) and M4A are available; video presets set YouTube 1080p, TikTok/Reels portrait, and Instagram square dimensions. Audio is decoded in short chunks, and the muxer streams to a temporary browser-private file where supported, avoiding a large all-in-memory output. Use **Save directly to disk** where the File System Access API is available. The regular Export/Download flow still works. Keep the tab open; progress includes a time estimate and the export can be cancelled. Codec support still depends on the browser and its hardware.
