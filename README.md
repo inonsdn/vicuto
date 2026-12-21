@@ -4,12 +4,13 @@ A video editor that runs entirely in the browser. No server and no database: med
 
 ## Features
 
-- **Source bin**: import video and audio files (button, drag and drop, or paste files with Ctrl+V). Filter by All / Video / Audio. Each file shows how many times it is used.
+- **Source bin**: import video, audio and still image files (button, drag and drop, or paste files with Ctrl+V). Filter by All / Video / Audio / Image. Each file shows how many times it is used.
 - **Import audio from URL**: paste a direct link to MP3, M4A, OGG, WAV or MP4. The audio is downloaded, decoded and converted to a **WAV file (44.1 kHz, 16‑bit stereo)** and added to the source bin. The site must allow downloads from other websites (CORS); otherwise download the file and import it.
 - **Timeline**: dynamic video, audio and text tracks. Use **+ Add track** to create tracks, edit a track name directly, and move tracks up or down. The top visible track is painted over the tracks below it in preview and export.
   - Track controls: **M** mutes sound, **S** solos sound (including sound linked to video), **H** hides video/text without muting its audio, **L** locks clip editing (move/trim/split/delete, effects and volume). Mute takes precedence over solo.
   - Remove a track with **×** (confirm if it has clips); undo restores the track and its clips. Track layout, names and switches autosave with the project. Existing v1 projects migrate with their original track IDs and media.
   - Add a file with **+** (end of track) or drag it from the bin to any place on a track. The same file can be used any number of times.
+  - Add PNG, JPG/JPEG, WebP and GIF images to ordinary video tracks. A still starts at 5 seconds and either edge can be extended as far as the adjacent clips allow. Animated images display their first/default frame; transparency, crop, opacity, scale and rotation are preserved in preview and export.
   - Drag clips to move them (also between tracks of the same kind), drag clip edges to trim or extend. Snap to clip edges, the playhead and the export range.
   - **Split** and **Remove** in the timeline toolbar act on the selected clip.
   - A video with sound shows its sound as a waveform strip under the clip. Change its loudness (−30 to +12 dB) or mute it in the Clip panel.
@@ -27,7 +28,7 @@ Space play/pause · Shift+scroll move the timeline sideways · Ctrl+scroll zoom 
 ### Limits
 
 - Projects and track settings are saved locally; media files persist in OPFS / IndexedDB when browser storage is available. If a file is missing after reload, use **Find file** to relink it. URL audio can also be downloaded again automatically.
-- One project per browser profile; no image clips or speed changes yet. More simultaneous video layers may require more memory and decoder resources.
+- One project per browser profile; no speed changes yet. More simultaneous video layers may require more memory and decoder resources.
 - Export needs WebCodecs: a recent Chrome, Edge or Safari (Firefox support depends on version). Long or 4K exports are slow and use a lot of memory.
 
 ## Develop

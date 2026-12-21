@@ -271,9 +271,9 @@ export class PreviewEngine {
     const { g, canvas } = this;
     const W = canvas.width;
     const H = canvas.height;
-    const vclips = this.visuals.filter((c) => !c.text);
+    const vclips = this.visuals.filter((c) => !c.text && !c.still);
     const visible = clipsAt(this.visuals, t);
-    const active = visible.filter((c) => !c.text);
+    const active = visible.filter((c) => !c.text && !c.still);
     const activeIds = new Set(active.map((c) => c.id));
     // get the next clips ready so cuts don't flash black; free elements far from the playhead
     const soon = new Set<string>();
@@ -317,6 +317,11 @@ export class PreviewEngine {
     g.fillRect(0, 0, W, H);
     const byId = new Map(layers.map((layer) => [layer.c.id, layer] as const));
     for (const c of visible) {
+      if (c.still) {
+        const image = mediaStore.get(c.mediaId)?.image;
+        if (image) drawClip(g, image, image.width, image.height, W, H, c.tf);
+        continue;
+      }
       if (!c.text) {
         const layer = byId.get(c.id);
         if (layer?.dec?.frame) {

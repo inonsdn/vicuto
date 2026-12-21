@@ -6,7 +6,7 @@ import { IDownload, ILink, IPlus, ITrash, IUpload } from './Icons';
 import { DRAG_MIME, dragState } from './dragState';
 
 
-type Filter = 'all' | 'video' | 'audio';
+type Filter = 'all' | 'video' | 'audio' | 'image';
 
 interface Props {
   media: MediaItem[];
@@ -54,7 +54,7 @@ export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpe
               className="sr"
               type="file"
               multiple
-              accept="video/*,audio/*,.mov,.mkv,.wav,.mp3,.m4a,.ogg,.flac"
+              accept="video/*,audio/*,.mov,.mkv,.wav,.mp3,.m4a,.ogg,.flac,image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif"
               data-testid="import-file"
               onChange={(e) => {
                 onFiles([...(e.target.files ?? [])]);
@@ -67,7 +67,7 @@ export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpe
             Import audio from URL
           </button>
         </div>
-        <span className="hint">MP4, MOV, WebM, MP3, WAV, or drop files here</span>
+        <span className="hint">Video, audio, PNG, JPG, WebP, GIF, or drop files here</span>
       </div>
       <div role="group" aria-label="Filter" className="chips">
         {(
@@ -75,6 +75,7 @@ export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpe
             ['all', 'All'],
             ['video', 'Video'],
             ['audio', 'Audio'],
+            ['image', 'Image'],
           ] as [Filter, string][]
         ).map(([k, l]) => (
           <button key={k} className="chip" aria-pressed={filter === k} onClick={() => setFilter(k)}>
@@ -86,7 +87,7 @@ export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpe
         ref={relinkRef}
         className="sr"
         type="file"
-        accept="video/*,audio/*"
+        accept="video/*,audio/*,image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif"
         tabIndex={-1}
         aria-hidden
         onChange={(e) => {
@@ -96,7 +97,7 @@ export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpe
         }}
       />
       {list.length === 0 ? (
-        <p className="empty">{media.length ? 'Nothing of this type yet.' : 'Import video or audio to start. Then press + or drag a file onto the timeline.'}</p>
+        <p className="empty">{media.length ? 'Nothing of this type yet.' : 'Import video, audio or images to start. Then press + or drag a file onto the timeline.'}</p>
       ) : (
         <ul className="bin-list" aria-label="Source files">
           {list.map((m) => {
@@ -117,16 +118,16 @@ export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpe
               >
                 <span
                   className="thumb"
-                  style={{ backgroundColor: m.kind === 'video' ? '#34495E' : '#5C4A1E', backgroundImage: rt?.thumb ? `url(${rt.thumb})` : undefined }}
+                  style={{ backgroundColor: m.kind === 'audio' ? '#5C4A1E' : '#34495E', backgroundImage: rt?.thumb ? `url(${rt.thumb})` : undefined }}
                 >
-                  <span className="tc">{fmtShort(m.duration)}</span>
+                  <span className="tc">{m.kind === 'image' ? 'Image' : fmtShort(m.duration)}</span>
                 </span>
                 <span className="info">
                   <span className="ellip" style={{ fontWeight: 500 }} title={m.name}>
                     {m.name}
                   </span>
                   <span className="sub ellip">
-                    {m.kind === 'video' ? (m.hasAudio ? 'Video + sound' : 'Video') : 'Audio'} · {m.meta}
+                    {m.kind === 'video' ? (m.hasAudio ? 'Video + sound' : 'Video') : m.kind === 'image' ? 'Image' : 'Audio'} · {m.meta}
                   </span>
                   {!m.available ? (
                     <span className="used">{busy > 0 ? 'Loading…' : m.sourceUrl ? 'Downloading again…' : 'File missing: use Find file'}</span>
