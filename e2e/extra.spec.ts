@@ -23,6 +23,12 @@ test.beforeAll(() => {
   ff('-f', 'lavfi', '-i', 'color=c=red:s=320x180:r=30:d=4', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=4',
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', gen('red.mp4'));
   ff('-f', 'lavfi', '-i', 'color=c=blue:s=320x180:r=30:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', gen('blue.mp4'));
+  // Video with a visible mid-source cut and sound all the way to the end, for rate mapping.
+  ff('-f', 'lavfi', '-i', 'color=c=red:s=320x180:r=30:d=2',
+    '-f', 'lavfi', '-i', 'color=c=blue:s=320x180:r=30:d=2',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=4',
+    '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map', '[v]', '-map', '2:a', '-t', '4',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', gen('speed.mp4'));
   // mono 48 kHz WAV, 2 s, for the URL import resampling check
   ff('-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=48000:duration=2', '-ac', '1', '-c:a', 'pcm_s16le', gen('mono48k.wav'));
 });
@@ -599,4 +605,41 @@ test('a v1 saved project loads its six original tracks and migrates storage', as
   await expect(lane(page, 'V2')).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(lane(page, 'V2')).toHaveCount(1);
+});
+
+
+test('constant 2x speed changes timeline duration and source-time mapping in preview and real MP4', async ({ page }) => {
+  await importFiles(page, [gen('speed.mp4')]);
+  await page.getByRole('button', { name: 'Add speed.mp4 to timeline' }).click();
+  const speed = page.getByLabel('Playback speed');
+  await expect(speed).toHaveValue('1');
+  await speed.fill('2');
+  await speed.press('Enter');
+  await expect(page.getByTestId('clip-dur')).toHaveText('0:02.0');
+  await expect(lane(page, 'V1').getByTestId('clip')).toHaveAttribute('aria-label', /0:00\.0 to 0:02\.0/);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByTestId('clip-dur')).toHaveText('0:04.0');
+  await page.getByRole('button', { name: 'Redo' }).click();
+  await expect(speed).toHaveValue('2');
+  const px = () => page.getByTestId('preview-canvas').evaluate((c: HTMLCanvasElement) =>
+    Array.from(c.getContext('2d')!.getImageData(Math.floor(c.width / 2), Math.floor(c.height / 2), 1, 1).data).slice(0, 3));
+  await seekTo(page, 0.5);
+  await expect.poll(async () => isRed(await px())).toBe(true);
+  await seekTo(page, 1.5);
+  await expect.poll(async () => isBlue(await px())).toBe(true);
+  await seekTo(page, 2.5);
+  await expect.poll(async () => isBlack(await px())).toBe(true);
+  await shortenTo10(page);
+  const file = await exportAndDownload(page);
+  expect(isRed(frameColor(file, 0.5))).toBe(true);
+  expect(isBlue(frameColor(file, 1.5))).toBe(true);
+  expect(isBlack(frameColor(file, 2.5))).toBe(true);
+  // The audio must not stop halfway through the accelerated clip, nor continue into its gap.
+  expect(meanVolume(file, 0.3, 0.2)).toBeGreaterThan(-35);
+  expect(meanVolume(file, 1.5, 0.2)).toBeGreaterThan(-35);
+  expect(meanVolume(file, 2.3, 0.4)).toBeLessThan(-55);
+  await page.reload();
+  await lane(page, 'V1').getByTestId('clip').click();
+  await expect(speed).toHaveValue('2');
+  await expect(page.getByTestId('clip-dur')).toHaveText('0:02.0');
 });

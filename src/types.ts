@@ -54,6 +54,8 @@ export interface Clip {
   in: number;
   /** Source out point, seconds. */
   out: number;
+  /** Constant playback rate (0.25..4); absent on legacy projects means 1. Source in/out are unchanged. */
+  speed?: number;
   /** Volume in dB, -30..+12. */
   volumeDb: number;
   muted: boolean;

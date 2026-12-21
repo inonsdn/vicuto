@@ -16,7 +16,7 @@ import {
 } from 'mediabunny';
 import { registerAacEncoder } from '@mediabunny/aac-encoder';
 import type { Clip, MediaItem, ProjectSettings, Track } from '../types';
-import { audibleClips, clipEnd, neededMediaIds, visualClips } from '../lib/timeline';
+import { audibleClips, clipEnd, clipSourceTime, clipSpeed, neededMediaIds, visualClips } from '../lib/timeline';
 import { ensureAudio } from '../lib/media';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToGain } from '../lib/time';
@@ -53,14 +53,16 @@ export async function mixAudio(clips: Clip[], t0: number, t1: number): Promise<A
     const s = Math.max(t0, c.start);
     const e = Math.min(t1, clipEnd(c));
     if (e <= s) continue;
-    const offset = c.in + (s - c.start);
+    const offset = clipSourceTime(c, s);
+    const speed = clipSpeed(c);
     if (offset >= buf.duration) continue;
     const src = ctx.createBufferSource();
     src.buffer = buf;
+    src.playbackRate.value = speed;
     const gain = ctx.createGain();
     gain.gain.value = dbToGain(c.volumeDb);
     src.connect(gain).connect(ctx.destination);
-    src.start(s - t0, offset, e - s);
+    src.start(s - t0, offset, Math.min(buf.duration - offset, (e - s) * speed));
   }
   return await ctx.startRendering();
 }
@@ -139,7 +141,7 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
       const origin = mediaById.get(c.mediaId)?.origin ?? Math.max(0, await input.getFirstTimestamp());
       const [lo, hi] = frameRange.get(c.id)!;
       const times: number[] = [];
-      for (let i = lo; i <= hi; i++) if (inRange(c, i)) times.push(origin + c.in + (o.from + i / o.fps - c.start));
+      for (let i = lo; i <= hi; i++) if (inRange(c, i)) times.push(origin + Math.max(c.in, clipSourceTime(c, o.from + i / o.fps)));
       // decode at the size the clip will be drawn at (bigger when scaled up, never above the file's own size)
       const sw = await track.getDisplayWidth();
       const sh = await track.getDisplayHeight();

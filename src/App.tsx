@@ -10,6 +10,8 @@ import {
   visualClips,
   clampToSource,
   clipEnd,
+  clipSpeed,
+  setClipSpeed,
   clipsAt,
   makeRange,
   pasteClip,
@@ -569,8 +571,9 @@ export default function App() {
           clip={selClip}
           track={selClip ? getTrack(doc, selClip.track) : undefined}
           media={selClip ? (mediaMap.get(selClip.mediaId) ?? null) : null}
-          onTrimIn={(d) => selClip && commit(trimStart(doc, selClip.id, selClip.start + d))}
-          onTrimOut={(d) => selClip && commit(trimEnd(doc, selClip.id, clipEnd(selClip) + d, mediaMap.get(selClip.mediaId)?.duration ?? selClip.out))}
+          onTrimIn={(d) => selClip && commit(trimStart(doc, selClip.id, selClip.start + d / clipSpeed(selClip)))}
+          onTrimOut={(d) => selClip && commit(trimEnd(doc, selClip.id, clipEnd(selClip) + d / clipSpeed(selClip), mediaMap.get(selClip.mediaId)?.duration ?? selClip.out))}
+          onSpeed={(rate) => selClip && commit(setClipSpeed(doc, selClip.id, rate))}
           onVolume={(db, done) => {
             if (!selClip || isLocked(doc, selClip.track)) return;
             const base = volBase.current ?? doc;
