@@ -30,6 +30,7 @@ import { importAudioFromUrl } from './lib/urlAudio';
 import { loadProject, saveProject } from './lib/storage';
 import { fileStore } from './lib/fileStore';
 import { fmtTC } from './lib/time';
+import { clipVolumeDbAt, removeVolumeKey, setAudioFade, setClipVolumeAt, setVolumeKey, volumeKeyAt } from './lib/audioEnvelope';
 import { PreviewEngine } from './engine/preview';
 import { SourceBin } from './components/SourceBin';
 import { Inspector } from './components/Inspector';
@@ -562,6 +563,14 @@ export default function App() {
           clip={selClip}
           track={selClip ? getTrack(doc, selClip.track) : undefined}
           media={selClip ? (mediaMap.get(selClip.mediaId) ?? null) : null}
+          playhead={playhead}
+          onFade={(edge, seconds) => selClip && commit(setAudioFade(doc, selClip.id, edge, seconds))}
+          onVolumeKey={() => {
+            if (!selClip) return;
+            commit(volumeKeyAt(selClip, playhead)
+              ? removeVolumeKey(doc, selClip.id, playhead)
+              : setVolumeKey(doc, selClip.id, playhead, clipVolumeDbAt(selClip, playhead)));
+          }}
           onTrimIn={(d) => selClip && commit(trimLinked(doc,selClip.id,'l',selClip.start+d/clipSpeed(selClip),c=>sourceLimit(c,mediaMap)))}
           onTrimOut={(d) => selClip && commit(trimLinked(doc,selClip.id,'r',clipEnd(selClip)+d/clipSpeed(selClip),c=>sourceLimit(c,mediaMap)))}
           onSpeed={rate=>{if(!selClip)return;const next=setLinkedSpeed(doc,selClip.id,rate);if(next===doc&&Math.abs(rate-clipSpeed(selClip))>1e-8)toast('Unlock or unlink clips before changing speed if the edit would break synchronization.');commit(next);}}
@@ -569,7 +578,7 @@ export default function App() {
             if (!selClip || isLocked(doc, selClip.track)) return;
             const base = volBase.current ?? doc;
             volBase.current = base;
-            const next = updateClip(base, selClip.id, { volumeDb: db, muted: false });
+            const next = setClipVolumeAt(base, selClip.id, playhead, db);
             if (done) {
               volBase.current = null;
               if (next !== base) commit(next, base);

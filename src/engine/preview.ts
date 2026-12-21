@@ -62,7 +62,7 @@ export class PreviewEngine {
   /** What the audio schedule depends on. */
   private scheduleKey(clips: Clip[]) {
     return JSON.stringify(this.windows.map(w => w.transition)) + clips
-      .map((c) => `${c.id}:${c.mediaId}:${c.start}:${c.in}:${c.out}:${clipSpeed(c)}:${c.muted}:${c.volumeDb}:${mediaStore.get(c.mediaId)?.audio ? 1 : 0}`)
+      .map((c) => `${c.id}:${c.mediaId}:${c.start}:${c.in}:${c.out}:${clipSpeed(c)}:${c.muted}:${c.volumeDb}:${JSON.stringify([c.fadeIn,c.fadeOut,c.volumeKeys])}:${mediaStore.get(c.mediaId)?.audio ? 1 : 0}`)
       .join('|');
   }
 

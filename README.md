@@ -21,6 +21,10 @@ A video editor that runs entirely in the browser. No server and no database: med
 - **Clip panel**: source in / out (±1 source s), duration, used part of the source, playback speed (0.25×–4×), volume and mute. Speed changes keep source in/out and clip start unchanged. Slowing down moves later clips on the same track only as needed to prevent overlaps; speeding up leaves a gap. The duration, trimming, waveform layout, scrubbing and MP4 export use the same source-time mapping.
 - **Export MP4**: whole timeline or the selected range, 720p / 1080p (project size) / 4K (relative to project size, capped at 4096 px), 24–60 fps, three quality levels. H.264 video and AAC audio, encoded in the browser with WebCodecs ([Mediabunny](https://mediabunny.dev)). Browsers without a native AAC encoder use a WASM one.
 
+### Audio automation
+
+Drag the little handles on the audio band's upper corners to create fades. Alt+click in an audio band to add a volume key, drag its diamond vertically to edit the volume, or Alt+click the diamond to remove it. The Clip inspector exposes the same controls at the current playhead. Volume keys follow the source while clips are moved, trimmed or split. Preview and MP4 export share the same fade/volume automation.
+
 ### Keyboard
 
 Space play/pause · Shift+scroll move the timeline sideways · Ctrl+scroll zoom the timeline · S split selected unlocked clip · Delete remove unlocked clip / range · Ctrl+C / Ctrl+V copy / paste clip • T add text • R range tool / A select tool · I / O set range in / out · Home / End · Ctrl+Z / Ctrl+Shift+Z

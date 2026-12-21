@@ -2,6 +2,7 @@ import type { Clip, MediaItem, TextStyle, Track, Transform } from '../types';
 import { TransformPanel } from './TransformPanel';
 import { TextPanel } from './TextPanel';
 import { clipEnd, clipLen, clipSpeed, MIN_SPEED, MAX_SPEED } from '../lib/timeline';
+import { clipVolumeDbAt, fadeLength, volumeKeyAt } from '../lib/audioEnvelope';
 import { fmtDb, fmtPrecise } from '../lib/time';
 import { IMuted, ISpeaker } from './Icons';
 
@@ -9,6 +10,9 @@ interface Props {
   clip: Clip | null;
   track: Track | undefined;
   media: MediaItem | null;
+  playhead: number;
+  onFade: (edge: 'in' | 'out', seconds: number) => void;
+  onVolumeKey: () => void;
   onTrimIn: (delta: number) => void;
   onTrimOut: (delta: number) => void;
   onVolume: (db: number, commit: boolean) => void;
@@ -18,7 +22,10 @@ interface Props {
   onText: (patch: Partial<TextStyle>, done: boolean) => void;
 }
 
-export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText, onSpeed }: Props) {
+export function Inspector({ clip, track, media, playhead, onFade, onVolumeKey, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText, onSpeed }: Props) {
+  const db = clip ? clipVolumeDbAt(clip, playhead) : 0;
+  const inClip = clip && playhead >= clip.start - 0.001 && playhead <= clipEnd(clip) + 0.001;
+  const volumeKey = clip && inClip ? volumeKeyAt(clip, playhead) : undefined;
   return (
     <section aria-label="Clip inspector" className="insp">
       <div className="insp-body">
@@ -141,7 +148,7 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
                       color: clip.muted ? 'var(--accent-soft)' : 'var(--text)',
                     }}
                   >
-                    {fmtDb(clip.volumeDb, clip.muted)}
+                    {fmtDb(db, clip.muted)}
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -154,7 +161,7 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
                     min={-30}
                     max={12}
                     step={1}
-                    value={clip.volumeDb}
+                    value={db}
                     onChange={(e) => onVolume(Number(e.target.value), false)}
                     onPointerUp={(e) => onVolume(Number((e.target as HTMLInputElement).value), true)}
                     onKeyUp={(e) => onVolume(Number((e.target as HTMLInputElement).value), true)}
@@ -173,6 +180,20 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
                   <span>0 dB</span>
                   <span>+12 dB</span>
                 </div>
+                <div className="audio-envelope">
+                  <button className={'btn sm' + (volumeKey ? ' on' : '')} aria-label={volumeKey ? 'Remove volume keyframe' : 'Add volume keyframe'}
+                    aria-pressed={!!volumeKey} disabled={!inClip} onClick={onVolumeKey}>{volumeKey ? '◆ Remove key' : '◇ Add volume key'}</button>
+                  {(['in', 'out'] as const).map((edge) => (
+                    <label key={edge} className="audio-fade-field">
+                      Fade {edge} (s)
+                      <input key={`${clip.id}-${edge}-${fadeLength(clip, edge)}`} type="number" min={0} max={clipLen(clip)} step="0.1"
+                        className="num tc" defaultValue={fadeLength(clip, edge)} aria-label={`Fade ${edge} seconds`}
+                        onBlur={(e) => onFade(edge, Number(e.currentTarget.value))}
+                        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+                    </label>
+                  ))}
+                </div>
+                <span className="sub">Drag fade handles or Alt+click the clip audio band to add volume keys.</span>
               </div>
             ) : (
               <span className="sub" style={{ fontSize: 12.5 }}>
