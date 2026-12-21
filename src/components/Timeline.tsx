@@ -4,6 +4,7 @@ import { mediaTrackKind } from '../types';
 import { MIN_CLIP, addTrack, getTrack, isLocked, removeTrack, reorderTrack, updateTrack, clipEnd, clipLen, makeRange, snap, snapMove, snapPoints, tracksBetween, type Cut } from '../lib/timeline';
 import { canLink, expandSelection, moveSelection, rollTrim, slipTrim, sourceLimit, trimLinked, type DropMode, type EditTool } from '../lib/editing';
 import { adjacentTo, setTransition, transitionWindows, TRANSITION_LABELS, MIN_TRANSITION, type TransitionWindow } from '../lib/transitions';
+import { visibleKeyTimes } from '../lib/keyframes';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToFrac, dbToGain, fmtDb, fmtPrecise, fmtShort, fracToDb } from '../lib/time';
 import { dragState } from './dragState';
@@ -814,6 +815,18 @@ function ClipView(props: ClipProps) {
   return <MediaClipView {...props} />;
 }
 
+function ClipKeyframes({ clip, width, pps }: { clip: Clip; width: number; pps: number }) {
+  return (
+    <span className="clip-keyframes" aria-hidden>
+      {visibleKeyTimes(clip).map((time) => (
+        <span key={time} data-testid="clip-keyframe" className="clip-keyframe"
+          style={{ left: Math.max(3, Math.min(width - 4, (time - clip.start) * pps)) }}
+          title={`Keyframe at ${fmtPrecise(time)}`} />
+      ))}
+    </span>
+  );
+}
+
 function TextClipView({ clip: c, pps, selected, dragging, onDown, onSelect }: ClipProps) {
   const width = Math.max(clipLen(c) * pps - 2, 8);
   const label = (c.text?.content || 'Empty text').split('\n')[0];
@@ -847,6 +860,7 @@ function TextClipView({ clip: c, pps, selected, dragging, onDown, onSelect }: Cl
       </span>
       <span className="handle l" data-handle="l" aria-hidden />
       <span className="handle r" data-handle="r" aria-hidden />
+      <ClipKeyframes clip={c} width={width} pps={pps} />
     </button>
   );
 }
@@ -937,6 +951,7 @@ function MediaClipView({ clip: c, kind, media: m, pps, selected, dragging, onDow
       {!linked && <span className="dur tc">{fmtPrecise(clipLen(c))}</span>}
       <span className="handle l" data-handle="l" aria-hidden />
       <span className="handle r" data-handle="r" aria-hidden />
+      {video && <ClipKeyframes clip={c} width={width} pps={pps} />}
     </button>
   );
 }

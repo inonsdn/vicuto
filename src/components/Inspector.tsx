@@ -1,8 +1,10 @@
-import type { Clip, MediaItem, TextStyle, Track, Transform } from '../types';
+import type { Clip, KeyframeEase, MediaItem, TextStyle, Track, Transform } from '../types';
 import { TransformPanel } from './TransformPanel';
 import { TextPanel } from './TextPanel';
 import { clipEnd, clipLen, clipSpeed, MIN_SPEED, MAX_SPEED } from '../lib/timeline';
 import { clipVolumeDbAt, fadeLength, volumeKeyAt } from '../lib/audioEnvelope';
+import { KeyframePanel } from './KeyframePanel';
+import { textAt, transformAt } from '../lib/keyframes';
 import { fmtDb, fmtPrecise } from '../lib/time';
 import { IMuted, ISpeaker } from './Icons';
 
@@ -13,6 +15,9 @@ interface Props {
   playhead: number;
   onFade: (edge: 'in' | 'out', seconds: number) => void;
   onVolumeKey: () => void;
+  onKeyframe: () => void;
+  onKeyframeEase: (ease: KeyframeEase) => void;
+  onSeek: (t: number) => void;
   onTrimIn: (delta: number) => void;
   onTrimOut: (delta: number) => void;
   onVolume: (db: number, commit: boolean) => void;
@@ -22,7 +27,7 @@ interface Props {
   onText: (patch: Partial<TextStyle>, done: boolean) => void;
 }
 
-export function Inspector({ clip, track, media, playhead, onFade, onVolumeKey, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText, onSpeed }: Props) {
+export function Inspector({ clip, track, media, playhead, onKeyframe, onKeyframeEase, onSeek, onFade, onVolumeKey, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText, onSpeed }: Props) {
   const db = clip ? clipVolumeDbAt(clip, playhead) : 0;
   const inClip = clip && playhead >= clip.start - 0.001 && playhead <= clipEnd(clip) + 0.001;
   const volumeKey = clip && inClip ? volumeKeyAt(clip, playhead) : undefined;
@@ -45,7 +50,8 @@ export function Inspector({ clip, track, media, playhead, onFade, onVolumeKey, o
               <span className="sub">Drag the clip's edges on the timeline to make it longer or shorter.</span>
             </div>
             <div className="sep" />
-            <TextPanel key={clip.id} text={clip.text} onChange={onText} />
+            <KeyframePanel clip={clip} playhead={playhead} onToggle={onKeyframe} onEase={onKeyframeEase} onSeek={onSeek} />
+            <TextPanel key={clip.id} text={textAt(clip, playhead)} onChange={onText} />
           </>
         ) : clip && media ? (
           <>
@@ -203,7 +209,8 @@ export function Inspector({ clip, track, media, playhead, onFade, onVolumeKey, o
             {track?.kind === 'video' && (
               <>
                 <div className="sep" />
-                <TransformPanel tf={clip.tf} onChange={onTransform} />
+                <KeyframePanel clip={clip} playhead={playhead} onToggle={onKeyframe} onEase={onKeyframeEase} onSeek={onSeek} />
+                <TransformPanel tf={transformAt(clip, playhead)} onChange={onTransform} />
               </>
             )}
           </>

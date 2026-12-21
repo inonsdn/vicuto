@@ -1,8 +1,9 @@
 import { useRef } from 'react';
 import type { Clip, Doc, MediaItem } from '../types';
-import { clipsAt, isLocked, updateClip, updateText, visualClips } from '../lib/timeline';
-import { textBox, textOf } from '../engine/text';
-import { hitClip, isDefaultTf, layout, tfOf } from '../engine/compose';
+import { clipsAt, isLocked, visualClips } from '../lib/timeline';
+import { textBox } from '../engine/text';
+import { hitClip, layout, tfOf } from '../engine/compose';
+import { textAt, transformAt, updateTextAt, updateTransformAt } from '../lib/keyframes';
 
 import { previewSize, settingsOf } from '../lib/projectSettings';
 
@@ -36,11 +37,11 @@ export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLiv
     const p = toFrame(e);
     const hit = (c: Clip) => {
       if (c.text) {
-        const b = textBox(textOf(c.text), W, H);
+        const b = textBox(textAt(c, playhead), W, H);
         return Math.abs(p.x - b.cx) <= b.w / 2 && Math.abs(p.y - b.cy) <= b.h / 2;
       }
       const [sw, sh] = dims(media.get(c.mediaId));
-      return hitClip(p.x, p.y, sw, sh, W, H, c.tf);
+      return hitClip(p.x, p.y, sw, sh, W, H, transformAt(c, playhead));
     };
     const target = sel && hit(sel) ? sel : visible.find(hit);
     if (!target || isLocked(doc, target.track)) return;
@@ -49,7 +50,7 @@ export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLiv
     (document.activeElement as HTMLElement | null)?.blur?.();
     if (target.id !== selected) onSelect(target.id);
     const base = doc;
-    const t0 = target.text ? { ...tfOf(undefined), x: textOf(target.text).x, y: textOf(target.text).y } : tfOf(target.tf);
+    const t0 = target.text ? { ...tfOf(undefined), x: textAt(target, playhead).x, y: textAt(target, playhead).y } : transformAt(target, playhead);
     const x0 = e.clientX;
     const y0 = e.clientY;
     let last = base;
@@ -61,7 +62,7 @@ export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLiv
       if (Math.abs(x) < 0.008) x = 0;
       if (Math.abs(y) < 0.008) y = 0;
       const tf = { ...t0, x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
-      last = target.text ? updateText(base, target.id, { x: tf.x, y: tf.y }) : updateClip(base, target.id, { tf: isDefaultTf(tf) ? undefined : tf });
+      last = target.text ? updateTextAt(base, target.id, playhead, { x: tf.x, y: tf.y }) : updateTransformAt(base, target.id, playhead, { x: tf.x, y: tf.y });
       onLive(last);
     };
     const up = () => {
@@ -77,12 +78,12 @@ export function PreviewOverlay({ doc, playhead, media, selected, onSelect, onLiv
 
   let box: string | null = null;
   if (sel?.text && !isLocked(doc, sel.track)) {
-    const b = textBox(textOf(sel.text), W, H);
+    const b = textBox(textAt(sel, playhead), W, H);
     const [x0, y0, x1, y1] = [b.cx - b.w / 2, b.cy - b.h / 2, b.cx + b.w / 2, b.cy + b.h / 2];
     box = `${x0},${y0} ${x1},${y0} ${x1},${y1} ${x0},${y1}`;
   } else if (sel && !isLocked(doc, sel.track)) {
     const [sw, sh] = dims(media.get(sel.mediaId));
-    const t = tfOf(sel.tf);
+    const t = transformAt(sel, playhead);
     const L = layout(sw, sh, W, H, t);
     const a = (t.rotation * Math.PI) / 180;
     const pts = [

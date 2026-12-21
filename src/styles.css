@@ -119,6 +119,13 @@ input[type='range'] { accent-color: var(--accent); }
 .track-remove:hover:not(:disabled) { color: var(--accent-soft); }
 .track-add { cursor: pointer; font-family: inherit; }
 .track-add option { background: var(--panel); color: var(--text); }
+.keyframe-panel { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; padding-bottom: 9px; border-bottom: 1px solid var(--line2); }
+.keyframe-controls { display: flex; align-items: center; gap: 4px; }
+.keyframe-controls .tfp-sub { flex: 1; margin: 0; }
+.keyframe-ease { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: var(--text2); font-size: 12px; }
+.keyframe-ease .sel { max-width: 54%; }
+.clip-keyframes { position: absolute; top: 22px; left: 0; right: 0; pointer-events: none; z-index: 3; }
+.clip-keyframe { position: absolute; width: 7px; height: 7px; transform: translateX(-50%) rotate(45deg); background: #fff5d1; border: 1px solid #222; box-shadow: 0 0 1px #000; border-radius: 1px; }
 .lane.locked, .lane.locked .clip, .lane.locked .clip .handle, .lane.locked .clip .volline { cursor: not-allowed; }
 .lane.hidden-track .clip { opacity: .5; }
 .tag { font-size: 11px; font-weight: 500; padding: 2px 6px; border-radius: 4px; }

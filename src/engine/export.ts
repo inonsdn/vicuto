@@ -1,5 +1,6 @@
 import { drawClip } from './compose';
 import { drawText, loadFont, textOf } from './text';
+import { transformAt, textAt } from '../lib/keyframes';
 import {
   ALL_FORMATS,
   AudioBufferSource,
@@ -140,7 +141,8 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
       // decode at the size the clip will be drawn at (bigger when scaled up, never above the file's own size)
       const sw = await track.getDisplayWidth();
       const sh = await track.getDisplayHeight();
-      const s = Math.min(1, Math.min(W / sw, H / sh) * Math.max(1, c.tf?.scale ?? 1));
+      const peakScale = Math.max(1, c.tf?.scale ?? 1, ...(c.tfKeys ?? []).map((key) => key.value.scale));
+      const s = Math.min(1, Math.min(W / sw, H / sh) * peakScale);
       const width = Math.max(2, Math.round((sw * s) / 2) * 2);
       const height = Math.max(2, Math.round((sh * s) / 2) * 2);
       const sink = new CanvasSink(track, { width, height, fit: 'fill', poolSize: 2 });
@@ -188,15 +190,15 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
         if (value) pictures.set(c.id,value);
       }
       painter.paint(g,W,H,visuals,windows,t,(g,c) => {
-        if (c.text) { drawText(g,c.text,virtual(c,t)-c.start,clipEnd(c)-c.start,W,H); return; }
+        if (c.text) { drawText(g,textAt(c,virtual(c,t)),virtual(c,t)-c.start,clipEnd(c)-c.start,W,H); return; }
         if (c.still) {
           const image=mediaStore.get(c.mediaId)?.image;
           if(!image) throw new Error(`Cannot read the image ${mediaById.get(c.mediaId)?.name ?? 'file'}.`);
-          drawClip(g,image,image.width,image.height,W,H,c.tf);
+          drawClip(g,image,image.width,image.height,W,H,transformAt(c,virtual(c,t)));
           return;
         }
         const value = pictures.get(c.id);
-        if (value) drawClip(g,value.canvas as CanvasImageSource,value.canvas.width,value.canvas.height,W,H,c.tf);
+        if (value) drawClip(g,value.canvas as CanvasImageSource,value.canvas.width,value.canvas.height,W,H,transformAt(c,virtual(c,t)));
       });
       for (const c of vclips) if (i === frameRange.get(c.id)?.[1]) await closeReader(c.id);
       await vSource.add(i / o.fps, 1 / o.fps);
