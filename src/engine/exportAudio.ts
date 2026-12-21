@@ -11,7 +11,14 @@ const SR = EXPORT_SAMPLE_RATE;
  * all source data and output buffers stay in the worker. */
 export class ChunkAudioMixer {
   private readers = new Map<string, { input: Input; sink: AudioSampleSink | null }>();
-  constructor(private files: Map<string, File>, private media: Map<string, MediaItem>, private signal: AbortSignal) {}
+  private files: Map<string, File>;
+  private media: Map<string, MediaItem>;
+  private signal: AbortSignal;
+  constructor(files: Map<string, File>, media: Map<string, MediaItem>, signal: AbortSignal) {
+    this.files = files;
+    this.media = media;
+    this.signal = signal;
+  }
   private async sinkFor(id: string) {
     if (this.readers.has(id)) return this.readers.get(id)!.sink;
     const f = this.files.get(id);
