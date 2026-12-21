@@ -115,7 +115,7 @@ describe('track storage migration', () => {
     expect(restored.media[0]).toMatchObject({ id: 'V1', available: false });
   });
 
-  it('loads v1 only when v2 is absent and persists v2 flags, order, removals and names', () => {
+  it('loads v1 only when newer versions are absent and persists v3 flags, order, removals and names', () => {
     const items = new Map<string, string>();
     vi.stubGlobal('localStorage', {
       getItem: (k: string) => items.get(k) ?? null,
@@ -131,7 +131,7 @@ describe('track storage migration', () => {
       doc = updateTrack(doc, id, { name: 'Voice', muted: true, solo: true, locked: true });
       doc = reorderTrack(removeTrack(doc, 'V1'), id, -1);
       expect(saveProject({ ...loaded, doc })).toBe(true);
-      expect(items.has('cutline.project.v2')).toBe(true);
+      expect(items.has('cutline.project.v3')).toBe(true);
       expect(loadProject()?.doc).toEqual(doc);
       clearProject();
       expect(loadProject()).toBeNull();
