@@ -56,6 +56,8 @@ export interface Clip {
   muted: boolean;
   /** Size, position, crop and opacity of a video clip (missing = defaults). */
   tf?: Transform;
+  /** A nested sequence; source points are virtual seconds within its child timeline. */
+  compound?: { name: string; doc: Doc };
   /** Audio/video pieces selected and moved as a linked pair. */
   linkId?: string;
   /** The audio has been separated; this clip contributes only picture. */

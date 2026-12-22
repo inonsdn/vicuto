@@ -23,6 +23,7 @@ import {
   usage,
 } from './lib/timeline';
 import { bladeAt, closeGap, deleteSelection, dropMedia, editRange, expandSelection, linkSelection, separateAudio, sourceLimit, trimLinked, unlinkSelection, type DropMode, type EditTool } from './lib/editing';
+import { canCompound, flattenCompounds, leafClips, makeCompound, nestedDoc, renameCompound, replaceNested } from './lib/compound';
 import { nextEdit, zoomFitIndex } from './lib/navigation';
 import { ensureAudio, guessKind, probeFile } from './lib/media';
 import { mediaStore } from './lib/mediaStore';
@@ -57,7 +58,14 @@ let restoreStarted = false;
 
 export default function App() {
   const [hist, dispatch] = useReducer(historyReducer, { doc: saved?.doc ?? EMPTY, past: [], future: [] });
-  const doc = hist.doc;
+  const [nestedPath,setNestedPath]=useState<string[]>([]);
+  const rootDoc=hist.doc;
+  const doc=nestedDoc(rootDoc,nestedPath)??rootDoc;
+  const rootRef=useRef(rootDoc);
+  const pathRef=useRef(nestedPath);
+  const dragRoot=useRef<Doc|null>(null);
+  useLayoutEffect(()=>{rootRef.current=rootDoc;pathRef.current=nestedPath;},[rootDoc,nestedPath]);
+  const renderDoc=useMemo(()=>flattenCompounds(doc),[doc]);
   const [media, setMedia] = useState<MediaItem[]>(saved?.media ?? []);
   const [name, setName] = useState(saved?.name ?? 'Untitled project');
   const [selection,setSelection]=useState<string[]>([]);
@@ -97,7 +105,7 @@ export default function App() {
     textBase.current = null;
   }, [selected, hist.past.length, hist.future.length, doc.tracks]);
   const mediaMap = useMemo(() => new Map(media.map((m) => [m.id, m])), [media]);
-  const used = useMemo(() => usage(doc.clips), [doc.clips]);
+  const used = useMemo(() => usage(leafClips(rootDoc)), [rootDoc]);
   const pps = ZOOMS[zoomI];
 
   const toast = useCallback((text: string, error = false) => {
@@ -106,8 +114,27 @@ export default function App() {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), error ? 9000 : 4000);
   }, []);
 
-  const commit = useCallback((d: Doc, base?: Doc) => dispatch({ type: 'commit', doc: d, base }), []);
-  const live = useCallback((d: Doc) => dispatch({ type: 'live', doc: d }), []);
+  const commit = useCallback((d: Doc, base?: Doc) => {
+    const path=pathRef.current;
+    if(!path.length){dispatch({type:'commit',doc:d,base});return;}
+    const root=rootRef.current;
+    const next=replaceNested(root,path,d);
+    const before=base?(dragRoot.current??replaceNested(root,path,base)??root):undefined;
+    dragRoot.current=null;
+    if(!next){if(before)dispatch({type:'live',doc:before});toast('The compound cannot grow into another clip. Move the neighboring clip first.',true);return;}
+    dispatch({type:'commit',doc:next,base:before});
+  }, [toast]);
+  const live = useCallback((d: Doc) => {
+    const path=pathRef.current;
+    if(!path.length){dispatch({type:'live',doc:d});return;}
+    const root=rootRef.current;
+    if(!dragRoot.current)dragRoot.current=root;
+    const next=replaceNested(root,path,d);
+    if(next)dispatch({type:'live',doc:next});
+  }, []);
+  useEffect(()=>{
+    if(nestedPath.length&&!nestedDoc(rootDoc,nestedPath)){setNestedPath([]);setSelection([]);dragRoot.current=null;}
+  },[rootDoc,nestedPath]);
 
   // ---- preview engine ----
   useEffect(() => {
@@ -118,8 +145,8 @@ export default function App() {
     return () => e.destroy();
   }, []);
   useEffect(() => {
-    engine.current?.setData(doc.clips, media, length, doc.tracks);
-  }, [doc.clips, doc.tracks, media, length, mediaVersion]);
+    engine.current?.setData(renderDoc.clips, media, length, renderDoc.tracks);
+  }, [renderDoc, media, length, mediaVersion]);
 
   const seek = useCallback(
     (t: number) => {
@@ -144,9 +171,9 @@ export default function App() {
 
   // ---- persistence ----
   useEffect(() => {
-    const id = setTimeout(() => setSaveOk(saveProject({ name, doc, media })), 400);
+    const id = setTimeout(() => setSaveOk(saveProject({ name, doc:rootDoc, media })), 400);
     return () => clearTimeout(id);
-  }, [name, doc, media]);
+  }, [name, rootDoc, media]);
 
   /** Keeps a file in browser storage so it is still there after a reload. */
   const keepFile = useCallback(
@@ -241,15 +268,16 @@ export default function App() {
         if (Math.abs(item.duration - m.duration) > 0.5) toast(`${f.name} has a different length than ${m.name}. Clips were fitted to the new file.`);
         setMedia((ms) => ms.map((x) => (x.id === m.id ? item : x)));
         if (item.duration < m.duration) {
-          const fitted = clampToSource(doc, m.id, item.duration);
-          if (fitted !== doc) commit(fitted);
+          const root=rootRef.current;
+          const fitted = clampToSource(root, m.id, item.duration);
+          if (fitted !== root) dispatch({type:'commit',doc:fitted});
         }
         ensureAudio(item);
       } catch (e) {
         toast((e as Error).message, true);
       }
     },
-    [toast, doc, commit, keepFile],
+    [toast, keepFile],
   );
 
   const addToTimeline = useCallback(
@@ -295,7 +323,7 @@ export default function App() {
   }, [doc, selClip, toast]);
   const paste = useCallback(() => {
     const item = clipboard.current;
-    if (!item || (!item.clip.text && !mediaMap.has(item.clip.mediaId))) return;
+    if (!item || (!item.clip.text && !item.clip.compound && !mediaMap.has(item.clip.mediaId))) return;
     const { clip: c, kind } = item;
     const track = selClip && getTrack(doc, selClip.track)?.kind === kind ? selClip.track : c.track;
     try {
@@ -439,9 +467,9 @@ export default function App() {
   }, [importFiles]);
 
   // ---- preview info ----
-  const top = topVideoAt(doc, playhead);
-  const visible = clipsAt(visualClips(doc.clips, doc.tracks), playhead);
-  const sounding = clipsAt(audibleClips(doc.clips, doc.tracks), playhead)
+  const top = topVideoAt(renderDoc, playhead);
+  const visible = clipsAt(visualClips(renderDoc.clips, renderDoc.tracks), playhead);
+  const sounding = clipsAt(audibleClips(renderDoc.clips, renderDoc.tracks), playhead)
     .filter((c) => mediaMap.get(c.mediaId)?.hasAudio && mediaMap.get(c.mediaId)?.available)
     .map((c) => mediaMap.get(c.mediaId)!.name);
   const missingCount = busy > 0 ? 0 : media.filter((m) => !m.available && !m.sourceUrl).length;
@@ -590,6 +618,16 @@ export default function App() {
         />
       </div>
 
+      {nestedPath.length>0&&<div className="grp" style={{padding:'8px 16px',background:'var(--panel)'}} data-testid="compound-breadcrumb">
+        <button className="btn" onClick={()=>{
+          const parentPath=nestedPath.slice(0,-1),parent=nestedDoc(rootDoc,parentPath);
+          const wrapper=parent?.clips.find(c=>c.id===nestedPath.at(-1));
+          engine.current?.pause();setPlaying(false);setNestedPath(parentPath);setSelection(wrapper?[wrapper.id]:[]);setCut(null);dragRoot.current=null;
+          const t=wrapper?wrapper.start+Math.max(0,Math.min(wrapper.out-wrapper.in,playhead-wrapper.in)):0;
+          setPlayhead(t);engine.current?.seek(t);
+        }}>Back to parent timeline</button>
+        <strong>Editing {nestedDoc(rootDoc,nestedPath.slice(0,-1))?.clips.find(c=>c.id===nestedPath.at(-1))?.compound?.name??'compound clip'}</strong>
+      </div>}
       <Timeline
         doc={doc}
         length={length}
@@ -619,6 +657,17 @@ export default function App() {
           const result=separateAudio(doc,selClip.id,m);
           if(result.audioId){commit(result.doc);setSelection([result.audioId,selClip.id]);}
         }}
+        canCompound={nestedPath.length<8&&canCompound(doc,selectedIds)}
+        onCompound={()=>{
+          const r=makeCompound(doc,selectedIds);if(r.id){commit(r.doc);setSelection([r.id]);}
+        }}
+        onOpenCompound={id=>{
+          const c=doc.clips.find(x=>x.id===id);
+          if(!c?.compound||isLocked(doc,c.track)||nestedPath.length>=8)return;
+          engine.current?.pause();setPlaying(false);setNestedPath([...nestedPath,id]);setSelection([]);setCut(null);dragRoot.current=null;
+          const t=Math.max(c.in,Math.min(c.out,c.in+playhead-c.start));setPlayhead(t);engine.current?.seek(t);
+        }}
+        onRenameCompound={(id,n)=>commit(renameCompound(doc,id,n))}
         onLink={()=>commit(linkSelection(doc,selectedIds))}
         onUnlink={()=>{
           const next=unlinkSelection(doc,selectedIds);
@@ -665,7 +714,7 @@ export default function App() {
         />
       )}
       {dialog === 'export' && (
-        <ExportDialog clips={doc.clips} tracks={doc.tracks} media={media} length={length} range={doc.range} projectName={name} onClose={() => setDialog(null)} />
+        <ExportDialog clips={renderDoc.clips} tracks={renderDoc.tracks} media={media} length={length} range={doc.range} projectName={name} onClose={() => setDialog(null)} />
       )}
 
       {fileDrag && <div className="dropall">Drop to import into the source bin</div>}
