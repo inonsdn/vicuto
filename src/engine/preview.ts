@@ -8,7 +8,8 @@ import { TransitionPainter } from './transitionPaint';
 import { DecodedSource } from './decodedSource';
 import { drawClip } from './compose';
 import { settingsOf } from '../lib/projectSettings';
-import { drawText, fontReady, loadFont, textOf } from './text';
+import { drawText, fontReady, loadFont } from './text';
+import { transformAt, textAt } from '../lib/keyframes';
 
 interface SeekInfo {
   at: number; // performance.now() of the last seek while playing
@@ -327,20 +328,20 @@ export class PreviewEngine {
     this.painter.paint(g,W,H,this.visuals,this.windows,t,(g,c) => {
       if (c.still) {
         const image = mediaStore.get(c.mediaId)?.image;
-        if (image) drawClip(g,image,image.width,image.height,W,H,c.tf);
+        if (image) drawClip(g,image,image.width,image.height,W,H,transformAt(c,this.virtual(c,t)));
         return;
       }
       if (!c.text) {
         const layer = byId.get(c.id);
         if (layer?.dec?.frame) {
           const frame = layer.dec.frame.canvas;
-          drawClip(g, frame as CanvasImageSource, frame.width, frame.height, W, H, c.tf);
+          drawClip(g, frame as CanvasImageSource, frame.width, frame.height, W, H, transformAt(c, this.virtual(c,t)));
         } else if (layer?.el && layer.el.readyState >= 2) {
-          drawClip(g, layer.el, layer.el.videoWidth, layer.el.videoHeight, W, H, c.tf);
+          drawClip(g, layer.el, layer.el.videoWidth, layer.el.videoHeight, W, H, transformAt(c, this.virtual(c,t)));
         }
         return;
       }
-      const st = textOf(c.text);
+      const st = textAt(c, this.virtual(c,t));
       if (!fontReady(st)) {
         const key = `${st.font}|${st.bold}|${st.italic}|${st.content}`;
         if (!this.fontWait.has(key)) {

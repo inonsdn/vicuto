@@ -15,7 +15,6 @@ import {
   makeRange,
   pasteClip,
   addText,
-  updateText,
   type Cut,
   setLength,
   timelineLength,
@@ -35,7 +34,7 @@ import { PreviewEngine } from './engine/preview';
 import { SourceBin } from './components/SourceBin';
 import { Inspector } from './components/Inspector';
 import { PreviewOverlay } from './components/PreviewOverlay';
-import { isDefaultTf, tfOf } from './engine/compose';
+import { setKeyframeEase, toggleKeyframe, updateTextAt, updateTransformAt } from './lib/keyframes';
 import { Timeline } from './components/Timeline';
 import { AudioUrlDialog } from './components/AudioUrlDialog';
 import { ExportDialog } from './components/ExportDialog';
@@ -564,6 +563,9 @@ export default function App() {
           track={selClip ? getTrack(doc, selClip.track) : undefined}
           media={selClip ? (mediaMap.get(selClip.mediaId) ?? null) : null}
           playhead={playhead}
+          onKeyframe={() => selClip && commit(toggleKeyframe(doc, selClip.id, playhead))}
+          onKeyframeEase={(ease) => selClip && commit(setKeyframeEase(doc, selClip.id, playhead, ease))}
+          onSeek={seek}
           onFade={(edge, seconds) => selClip && commit(setAudioFade(doc, selClip.id, edge, seconds))}
           onVolumeKey={() => {
             if (!selClip) return;
@@ -589,7 +591,7 @@ export default function App() {
             if (!selClip || isLocked(doc, selClip.track)) return;
             const base = textBase.current ?? doc;
             textBase.current = base;
-            const next = updateText(base, selClip.id, patch);
+            const next = updateTextAt(base, selClip.id, playhead, patch);
             if (done) {
               textBase.current = null;
               if (next !== base) commit(next, base);
@@ -600,10 +602,7 @@ export default function App() {
             if (!selClip || isLocked(doc, selClip.track)) return;
             const base = tfBase.current ?? doc;
             tfBase.current = base;
-            const c = base.clips.find((x) => x.id === selClip.id);
-            const tf = patch && c ? { ...tfOf(c.tf), ...patch } : undefined;
-            const nextTf = tf && !isDefaultTf(tf) ? tf : undefined;
-            const next = JSON.stringify(nextTf) === JSON.stringify(c?.tf) ? base : updateClip(base, selClip.id, { tf: nextTf });
+            const next = updateTransformAt(base, selClip.id, playhead, patch);
             if (done) {
               tfBase.current = null;
               if (next !== base) commit(next, base);

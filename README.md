@@ -25,6 +25,10 @@ A video editor that runs entirely in the browser. No server and no database: med
 
 Drag the little handles on the audio band's upper corners to create fades. Alt+click in an audio band to add a volume key, drag its diamond vertically to edit the volume, or Alt+click the diamond to remove it. The Clip inspector exposes the same controls at the current playhead. Volume keys follow the source while clips are moved, trimmed or split. Preview and MP4 export share the same fade/volume automation.
 
+### Animated keyframes
+
+Select a video or text clip, seek to a point inside it, and add a diamond in the Keyframes panel. Change transform or text placement/opacity at another time to create an animated key. Use the arrow buttons to jump between keys, remove the current key, or select linear, ease-in, ease-out, or ease-in/out interpolation. The markers on the clip show key positions. Preview and export sample the same keys; moving, trimming and splitting keep the animation with the source.
+
 ### Keyboard
 
 Space play/pause · Shift+scroll move the timeline sideways · Ctrl+scroll zoom the timeline · S split selected unlocked clip · Delete remove unlocked clip / range · Ctrl+C / Ctrl+V copy / paste clip • T add text • R range tool / A select tool · I / O set range in / out · Home / End · Ctrl+Z / Ctrl+Shift+Z
