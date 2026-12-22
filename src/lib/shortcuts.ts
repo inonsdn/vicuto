@@ -29,7 +29,7 @@ export function findAction(chord:string,overrides:ShortcutMap):ShortcutAction|un
 type KeyEvent=Pick<KeyboardEvent,'key'|'ctrlKey'|'metaKey'|'altKey'|'shiftKey'>;
 export function chordOf(e:KeyEvent):string|null{
   if(['Control','Meta','Alt','Shift','AltGraph','Dead','Unidentified'].includes(e.key))return null;
-  if(e.key==='?'&&!e.ctrlKey&&!e.metaKey&&!e.altKey)return '?';
+  if((e.key==='?'||(e.key==='/'&&e.shiftKey))&&!e.ctrlKey&&!e.metaKey&&!e.altKey)return '?';
   const key=e.key===' '?'Space':e.key.length===1?e.key.toUpperCase():e.key;
   return [e.ctrlKey||e.metaKey?'Mod':'',e.altKey?'Alt':'',e.shiftKey?'Shift':'',key].filter(Boolean).join('+');
 }
