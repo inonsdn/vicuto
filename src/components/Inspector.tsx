@@ -24,6 +24,12 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
         <h2 className="panel-h">Clip</h2>
         {clip && track?.locked ? (
           <p className="sub">{track.name} is locked. Unlock the track to edit this clip.</p>
+        ) : clip?.compound ? (
+          <div style={{display:'grid',gap:8}}>
+            <strong>{clip.compound.name}</strong>
+            <span className="sub">{clip.compound.doc.clips.length} clips · {fmtPrecise(clipLen(clip))}</span>
+            <p className="sub">Double-click the compound on the timeline, or choose Open compound, to edit its contents.</p>
+          </div>
         ) : clip?.text ? (
           <>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

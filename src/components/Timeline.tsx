@@ -29,6 +29,10 @@ interface Props {
   onCloseGap: () => void;
   onSeparateAudio: () => void;
   onLink: () => void;
+  canCompound:boolean;
+  onCompound:()=>void;
+  onOpenCompound:(id:string)=>void;
+  onRenameCompound:(id:string,name:string)=>void;
   onUnlink: () => void;
   playhead: number;
   pps: number;
@@ -442,6 +446,11 @@ export function Timeline(p: Props) {
         <button className="btn" disabled={!canSeparate} onClick={p.onSeparateAudio}>Separate audio</button>
         <button className="btn" disabled={!canLink(doc, p.selectedIds)} onClick={p.onLink}>Link</button>
         <button className="btn" disabled={!canUnlink} onClick={p.onUnlink}>Unlink</button>
+        <button className="btn" disabled={!p.canCompound} onClick={p.onCompound}>Create compound</button>
+        {selClip?.compound&&<div className="grp">
+          <button className="btn" disabled={isLocked(doc,selClip.track)} onClick={()=>p.onOpenCompound(selClip.id)}>Open compound</button>
+          <input className="btn" key={selClip.id+selClip.compound.name} aria-label="Compound name" defaultValue={selClip.compound.name} maxLength={80} disabled={isLocked(doc,selClip.track)} style={{width:130}} onBlur={e=>p.onRenameCompound(selClip.id,e.currentTarget.value)} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}}/>
+        </div>}
         <label className="grp"><span className="lbl">Drop</span><select className="btn track-add" aria-label="Drop mode" value={p.dropMode} onChange={e => p.onDropMode(e.target.value as DropMode)}>
           <option value="fit">Fit</option><option value="insert">Insert</option><option value="overwrite">Overwrite</option>
         </select></label>
@@ -678,6 +687,7 @@ export function Timeline(p: Props) {
                         selected={p.selectedIds.includes(c.id)}
                         dragging={!!draggingId && (c.id === draggingId || p.selectedIds.includes(c.id))}
                         onDown={onClipDown}
+                        onOpenCompound={()=>p.onOpenCompound(c.id)}
                         onSelect={() => p.onSelect(c.id)}
                       />
                     ))}
@@ -758,12 +768,27 @@ interface ClipProps {
   selected: boolean;
   dragging: boolean;
   onDown: (e: React.PointerEvent, c: Clip) => void;
+  onOpenCompound:()=>void;
   onSelect: () => void;
 }
 
 function ClipView(props: ClipProps) {
+  if (props.clip.compound) return <CompoundClipView {...props}/>;
   if (props.clip.text) return <TextClipView {...props} />;
   return <MediaClipView {...props} />;
+}
+
+function CompoundClipView({clip:c,kind,pps,selected,dragging,onDown,onSelect,onOpenCompound}:ClipProps){
+  return <button className={'clip'+(selected?' sel':'')+(dragging?' dragging':'')}
+    style={{left:c.start*pps+1,width:Math.max(clipLen(c)*pps-2,8),height:kind==='audio'?51:87,background:'#7554a6',color:'#fff',boxShadow:selected?'0 0 0 2px #fff':'inset 0 0 0 1px #0005',zIndex:selected?2:1}}
+    aria-label={c.compound!.name+', '+fmtPrecise(c.start)+' to '+fmtPrecise(clipEnd(c))}
+    aria-pressed={selected} data-testid="clip" data-clip-id={c.id} data-compound="true"
+    onPointerDown={e=>onDown(e,c)} onDoubleClick={onOpenCompound}
+    onKeyDown={e=>{if(e.key==='Enter')onOpenCompound();else if(e.key===' ')onSelect();}}>
+    <span className="name">▣ {c.compound!.name}</span>
+    <span className="dur tc">{c.compound!.doc.clips.length} clips · {fmtPrecise(clipLen(c))}</span>
+    <span className="handle l" data-handle="l" aria-hidden/><span className="handle r" data-handle="r" aria-hidden/>
+  </button>;
 }
 
 function TextClipView({ clip: c, pps, selected, dragging, onDown, onSelect }: ClipProps) {

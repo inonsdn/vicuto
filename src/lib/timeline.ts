@@ -56,14 +56,14 @@ export function removeTrack(doc: Doc, id: TrackId): Doc {
 export function visualClips(clips: Clip[], tracks: readonly Track[]): Clip[] {
   const order = new Map(tracks.map((t, i) => [t.id, i]));
   const visible = new Set(tracks.filter((t) => t.kind !== 'audio' && !t.hidden).map((t) => t.id));
-  return clips.filter((c) => visible.has(c.track)).sort((a, b) => order.get(b.track)! - order.get(a.track)!);
+  return clips.filter((c) => !c.compound && visible.has(c.track)).sort((a, b) => order.get(b.track)! - order.get(a.track)!);
 }
 
 /** Mute beats solo, and hide/lock do not change sound. */
 export function audibleClips(clips: Clip[], tracks: readonly Track[]): Clip[] {
   const solo = tracks.some((t) => t.kind !== 'text' && t.solo);
   const audible = new Set(tracks.filter((t) => t.kind !== 'text' && !t.muted && (!solo || t.solo)).map((t) => t.id));
-  return clips.filter((c) => !c.muted && !c.audioDetached && audible.has(c.track));
+  return clips.filter((c) => !c.compound && !c.muted && !c.audioDetached && audible.has(c.track));
 }
 
 export function neededMediaIds(clips: Clip[], tracks: readonly Track[], media: MediaItem[]): Set<string> {
@@ -244,6 +244,12 @@ export function splitClip(doc: Doc, id: string, t: number): { doc: Doc; rightId:
 export function clampToSource(doc: Doc, mediaId: string, duration: number): Doc {
   let changed = false;
   const clips = doc.clips.flatMap((c) => {
+    if(c.compound){
+      const child=clampToSource(c.compound.doc,mediaId,duration);
+      if(child===c.compound.doc)return [c];
+      changed=true;
+      return [{...c,compound:{...c.compound,doc:child}}];
+    }
     if (c.mediaId !== mediaId || c.out <= duration + 1e-6) return [c];
     changed = true;
     if (c.in >= duration - MIN_CLIP) return [];

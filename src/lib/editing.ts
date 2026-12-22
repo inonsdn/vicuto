@@ -7,7 +7,7 @@ const still = (c: Clip) => !!(c as Clip & { still?: boolean }).still;
 export type DropMode = 'fit' | 'insert' | 'overwrite';
 export type EditTool = 'select' | 'range' | 'roll' | 'slip';
 type Duration = (c: Clip) => number;
-export const sourceLimit = (c: Clip, media: ReadonlyMap<string, MediaItem>) => c.text || still(c) ? Infinity : media.get(c.mediaId)?.duration ?? c.out;
+export const sourceLimit = (c: Clip, media: ReadonlyMap<string, MediaItem>) => c.compound ? Math.max(MIN_CLIP,...c.compound.doc.clips.map(clipEnd)) : c.text || still(c) ? Infinity : media.get(c.mediaId)?.duration ?? c.out;
 
 export function expandSelection(doc: Doc, ids: readonly string[]): string[] {
   const selected = new Set(ids.filter(id => doc.clips.some(c => c.id === id)));
@@ -125,7 +125,7 @@ export function dropMedia(doc:Doc,media:MediaItem,track:TrackId,time:number,mode
 }
 export function slipTrim(doc:Doc,id:string,delta:number,duration:number):Doc{
   const c=doc.clips.find(x=>x.id===id);
-  if(!c||c.text||still(c)||c.linkId||isLocked(doc,c.track)||!Number.isFinite(delta)||!Number.isFinite(duration))return doc;
+  if(!c||c.compound||c.text||still(c)||c.linkId||isLocked(doc,c.track)||!Number.isFinite(delta)||!Number.isFinite(duration))return doc;
   const change=Math.max(-c.in,Math.min(duration-c.out,delta*rate(c)));
   if(Math.abs(change)<EPS)return doc;
   return{...doc,clips:doc.clips.map(x=>x.id===id?{...x,in:x.in+change,out:x.out+change}:x)};
@@ -168,7 +168,7 @@ export function separateAudio(doc:Doc,id:string,media:MediaItem):{doc:Doc;audioI
 }
 export function canLink(doc:Doc,ids:readonly string[]):boolean{
   const clips=doc.clips.filter(c=>ids.includes(c.id));
-  return clips.length===2&&clips.every(c=>!c.linkId&&!isLocked(doc,c.track))&&clips.some(c=>getTrack(doc,c.track)?.kind==='video')&&clips.some(c=>getTrack(doc,c.track)?.kind==='audio');
+  return clips.length===2&&clips.every(c=>!c.compound&&!c.linkId&&!isLocked(doc,c.track))&&clips.some(c=>getTrack(doc,c.track)?.kind==='video')&&clips.some(c=>getTrack(doc,c.track)?.kind==='audio');
 }
 export function linkSelection(doc:Doc,ids:readonly string[]):Doc{
   if(!canLink(doc,ids))return doc;
