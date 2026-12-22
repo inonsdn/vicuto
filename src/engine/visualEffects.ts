@@ -16,19 +16,38 @@ uniform vec2 pixels;
 uniform vec4 adjustA; // brightness, contrast, saturation, exposure
 uniform vec4 adjustB; // temperature, tint, highlights, shadows
 uniform vec4 adjustC; // vignette, sharpen, blur, lut mix
+uniform vec4 effectA; // mosaic, glitch, RGB split, grain
+uniform vec4 effectB; // zoom shake, mirror, chroma tolerance, spill
+uniform vec4 maskParams; // mask type, feather, invert, chroma on
+uniform vec4 maskRect; // center x/y and width/height
 uniform vec3 lower;
 uniform vec3 upper;
 uniform float lutSize;
-
+uniform float time;
+float rand(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 vec4 sampleAt(vec2 p){return texture(picture,clamp(p,0.,1.));}
 void main(){
   vec2 p=uv;
+  if(effectB.y>0.5) p.x=1.-p.x;
+  if(effectB.x>0.) p=(p-.5)/(1.+.18*effectB.x)+.5+effectB.x*vec2(sin(time*79.),cos(time*67.))*.025;
+  if(effectA.y>0.) p.x+=(rand(vec2(floor(p.y*20.),floor(time*12.)))-.5)*.25*effectA.y;
+  if(effectA.x>0.){float block=1.+effectA.x*50.;p=(floor(p*pixels/block)+.5)*block/pixels;}
   vec4 rgba=sampleAt(p);
   vec2 d=max(vec2(1.),adjustC.z*12.)/pixels;
   if(adjustC.z>0. || adjustC.y>0.){
     vec4 n=(sampleAt(p+vec2(d.x,0.))+sampleAt(p-vec2(d.x,0.))+sampleAt(p+vec2(0.,d.y))+sampleAt(p-vec2(0.,d.y)))*.25;
     rgba=mix(rgba,n,adjustC.z*.85);
     rgba.rgb+=adjustC.y*(rgba.rgb-n.rgb)*2.;
+  }
+  if(effectA.z>0.){
+    rgba.r=sampleAt(p+vec2(effectA.z*.03,0.)).r;
+    rgba.b=sampleAt(p-vec2(effectA.z*.03,0.)).b;
+  }
+  if(maskParams.w>.5){
+    float green=rgba.g-max(rgba.r,rgba.b);
+    float key=smoothstep(max(0.,.38-effectB.z*.37),max(.015,.65-effectB.z*.5),green);
+    rgba.a*=1.-key;
+    rgba.g=mix(rgba.g,min(rgba.g,max(rgba.r,rgba.b)),effectB.w*smoothstep(0.,.22,green));
   }
   vec3 color=rgba.rgb*exp2(adjustA.w*2.)+adjustA.x*.5;
   color=(color-.5)*(1.+adjustA.y*.9)+.5;
@@ -42,6 +61,14 @@ void main(){
     color=mix(color,texture(lut,index).rgb,adjustC.w);
   }
   color*=1.-adjustC.x*smoothstep(.20,.70,length(uv-.5))*.85;
+  color+=(rand(floor(uv*pixels)+floor(time*24.))-.5)*effectA.w*.25;
+  if(maskParams.x>.5){
+    vec2 q=abs(uv-maskRect.xy)/max(maskRect.zw*.5,vec2(.005));
+    float dist=maskParams.x<1.5?max(q.x,q.y)-1.:maskParams.x<2.5?length(q)-1.:uv.y-maskRect.y;
+    float feather=max(.001,maskParams.y*(maskParams.x<2.5 ? .7 : .25));
+    float alpha=1.-smoothstep(-feather,feather,dist);
+    rgba.a*=mix(alpha,1.-alpha,maskParams.z);
+  }
   outColor=vec4(clamp(color,0.,1.),clamp(rgba.a,0.,1.));
 }`;
 
@@ -89,7 +116,7 @@ export class VisualProcessor {
     if(!this.uniforms.has(key)) this.uniforms.set(key,this.gl.getUniformLocation(this.program,key));
     return this.uniforms.get(key)??null;
   }
-  render(source: CanvasImageSource,sw:number,sh:number,look:ClipLook): CanvasImageSource {
+  render(source: CanvasImageSource,sw:number,sh:number,look:ClipLook,t:number): CanvasImageSource {
     const gl=this.gl;
     if(gl.isContextLost()) throw new Error('Visual effects GPU context lost.');
     const max=gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
@@ -118,15 +145,21 @@ export class VisualProcessor {
     gl.uniform4f(this.u('adjustA'),a('brightness'),a('contrast'),a('saturation'),a('exposure'));
     gl.uniform4f(this.u('adjustB'),a('temperature'),a('tint'),a('highlights'),a('shadows'));
     gl.uniform4f(this.u('adjustC'),b('vignette'),b('sharpen'),b('blur'),numeric(look.lutMix,0,100,100)/100);
+    gl.uniform4f(this.u('effectA'),b('mosaic'),b('glitch'),b('rgbSplit'),b('grain'));
+    gl.uniform4f(this.u('effectB'),b('zoomShake'),look.mirror?1:0,b('keyTolerance',60),b('keySpill',50));
+    const mask=look.mask==='rectangle'?1:look.mask==='ellipse'?2:look.mask==='linear'?3:0;
+    gl.uniform4f(this.u('maskParams'),mask,b('maskFeather',15),look.maskInvert?1:0,look.chromaKey?1:0);
+    gl.uniform4f(this.u('maskRect'),numeric(look.maskX,0,100,50)/100,1-numeric(look.maskY,0,100,50)/100,
+      numeric(look.maskWidth,1,100,80)/100,numeric(look.maskHeight,1,100,80)/100);
     gl.uniform3fv(this.u('lower'),look.lut?.domainMin??[0,0,0]);gl.uniform3fv(this.u('upper'),look.lut?.domainMax??[1,1,1]);
-    gl.uniform1f(this.u('lutSize'),look.lut?.size??0);
+    gl.uniform1f(this.u('lutSize'),look.lut?.size??0);gl.uniform1f(this.u('time'),Number.isFinite(t)?t:0);
     gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
     return this.canvas;
   }
 }
 let processor: VisualProcessor|undefined;
-export function processVisual(source:CanvasImageSource,sw:number,sh:number,look:ClipLook|undefined): CanvasImageSource {
+export function processVisual(source:CanvasImageSource,sw:number,sh:number,look:ClipLook|undefined,t:number): CanvasImageSource {
   if(!look||!needsVisualProcessing(look)) return source;
   processor??=new VisualProcessor();
-  return processor.render(source,sw,sh,look);
+  return processor.render(source,sw,sh,look,t);
 }

@@ -39,19 +39,20 @@ const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 /** Draws a video picture with its transform; default transform = fit and centre (letterbox). */
 export type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
-export function drawClip(g: Ctx2D, src: CanvasImageSource, sw: number, sh: number, W: number, H: number, tf?: Partial<Transform>, look?: ClipLook, strictEffects=false) {
+export function drawClip(g: Ctx2D, src: CanvasImageSource, sw: number, sh: number, W: number, H: number, tf?: Partial<Transform>, look?: ClipLook, time=0, strictEffects=false) {
   if (!sw || !sh) return;
   const t = tfOf(tf);
   const L = layout(sw, sh, W, H, t);
   if (L.src.w <= 0 || L.src.h <= 0 || t.opacity <= 0) return;
   let picture = src;
-  try { picture=processVisual(src,sw,sh,look); }
+  try { picture=processVisual(src,sw,sh,look,time); }
   catch(error) {
     // A saved project may be opened on a browser without a GPU. Keep preview usable;
     // never silently omit adjustments from a rendered file.
     if(strictEffects) throw error;
   }
   g.save();
+  g.globalCompositeOperation=look?.blend??'source-over';
   g.globalAlpha = Math.min(1, Math.max(0, t.opacity));
   g.translate(L.cx, L.cy);
   if (t.rotation) g.rotate((t.rotation * Math.PI) / 180);

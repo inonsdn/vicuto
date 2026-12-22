@@ -10,9 +10,10 @@ describe('visual effects',()=>{
   it('rejects invalid, oversized or truncated LUTs',()=>{
     for(const text of ['LUT_3D_SIZE 1','LUT_3D_SIZE 66','LUT_3D_SIZE 2\n0 1 0','LUT_3D_SIZE 2\nNaN 1 0','LUT_1D_SIZE 2'])expect(()=>parseCube(text)).toThrow();
   });
-  it('applies presets and bypasses neutral grading',()=>{
-    expect(applyPreset({brightness:10,contrast:50},'Mono')).toEqual({saturation:-100,contrast:15});
-    expect(needsVisualProcessing({brightness:20})).toBe(true);
+  it('resets adjustments but preserves overlays and compositor effects',()=>{
+    expect(applyPreset({brightness:10,contrast:50,mirror:true,blend:'screen'},'Mono')).toEqual({mirror:true,blend:'screen',saturation:-100,contrast:15});
+    expect(needsVisualProcessing({blend:'screen'})).toBe(false);
+    expect(needsVisualProcessing({mirror:true})).toBe(true);
     expect(needsVisualProcessing({contrast:0})).toBe(false);
   });
 });

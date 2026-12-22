@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ADJUSTMENTS, FILTERS, applyPreset, lookValue, numeric, parseCube, type ClipLook } from '../lib/visualEffects';
+import { ADJUSTMENTS, EFFECTS, FILTERS, applyPreset, lookValue, numeric, parseCube, type Blend, type ClipLook } from '../lib/visualEffects';
 
 interface Props { look?: ClipLook; onChange:(look:ClipLook|undefined)=>void; }
 let availability: boolean|undefined;
@@ -30,7 +30,7 @@ export function VisualEffectsPanel({look:raw,onChange}:Props) {
           }} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();if(e.key==='Escape'){e.currentTarget.value=String(value);e.currentTarget.blur();}}}/>
       </div>
     </div>);
-  return <div className="tfp" aria-label="Color adjustments">
+  return <div className="tfp" aria-label="Visual effects">
     {!gpu && <p className="err" role="alert">WebGL2 is unavailable. Enable browser graphics acceleration to render visual effects.</p>}
     <details>
       <summary className="tfp-h">Color adjustments</summary>
@@ -54,6 +54,32 @@ export function VisualEffectsPanel({look:raw,onChange}:Props) {
           <button className="btn sm" onClick={()=>change({lut:undefined})}>Remove LUT</button></>}
       </div>
       <button className="btn sm" onClick={()=>{setPreset('');onChange({...applyPreset(look,'Neutral'),lut:undefined});}}>Reset adjustments</button>
+    </details>
+    <details>
+      <summary className="tfp-h">Effects and masks</summary>
+      <div className="tfp-grid">
+        {EFFECTS.slice(0,5).map(([key,label])=>number(label,lookValue(look,key),0,100,value=>change({[key]:value})))}
+        <label htmlFor="visual-mirror">Mirror</label><input id="visual-mirror" type="checkbox" disabled={!gpu} checked={!!look.mirror} onChange={e=>change({mirror:e.target.checked})}/>
+        <label htmlFor="visual-key">Chroma key (green)</label><input id="visual-key" type="checkbox" disabled={!gpu} checked={!!look.chromaKey} onChange={e=>change({chromaKey:e.target.checked})}/>
+        {look.chromaKey&&EFFECTS.slice(5,7).map(([key,label],i)=>number(label,lookValue(look,key,0,100,i===0?60:50),0,100,value=>change({[key]:value})))}
+        <label htmlFor="visual-blend">Blend mode</label>
+        <select id="visual-blend" className="btn" value={look.blend??'source-over'} onChange={e=>change({blend:e.target.value as Blend})}>
+          <option value="source-over">Normal</option><option value="multiply">Multiply</option><option value="screen">Screen</option>
+          <option value="overlay">Overlay</option><option value="lighter">Add</option>
+        </select>
+        <label htmlFor="visual-mask">Mask</label><select id="visual-mask" className="btn" disabled={!gpu} value={look.mask??'none'} onChange={e=>change({mask:e.target.value as ClipLook['mask']})}>
+          <option value="none">None</option><option value="rectangle">Rectangle</option><option value="ellipse">Ellipse</option><option value="linear">Linear</option>
+        </select>
+        {!!look.mask&&look.mask!=='none'&&<>
+          {look.mask!=='linear'&&number('Mask X',numeric(look.maskX,0,100,50),0,100,v=>change({maskX:v}))}
+          {number('Mask Y',numeric(look.maskY,0,100,50),0,100,v=>change({maskY:v}))}
+          {look.mask!=='linear'&&number('Mask width',numeric(look.maskWidth,1,100,80),1,100,v=>change({maskWidth:v}))}
+          {look.mask!=='linear'&&number('Mask height',numeric(look.maskHeight,1,100,80),1,100,v=>change({maskHeight:v}))}
+          {number('Mask feather',lookValue(look,'maskFeather',0,100,15),0,100,v=>change({maskFeather:v}))}
+          <label htmlFor="visual-invert">Invert mask</label><input id="visual-invert" type="checkbox" disabled={!gpu} checked={!!look.maskInvert} onChange={e=>change({maskInvert:e.target.checked})}/>
+        </>}
+      </div>
+      <button className="btn sm" onClick={()=>{setPreset('');onChange(undefined);}}>Reset all visual effects</button>
     </details>
   </div>;
 }
