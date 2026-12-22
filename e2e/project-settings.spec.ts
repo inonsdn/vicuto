@@ -54,7 +54,10 @@ test('project presets, custom validation, undo/redo and reload share the same ca
   expect(w / h).toBeCloseTo(21 / 9, 2);
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
   expect(await size(page)).toEqual([720, 1080]);
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('cutline.project.v3') ?? '{}').doc?.settings)).toMatchObject({
+  await expect.poll(() => page.evaluate(() => {
+    const l = JSON.parse(localStorage.getItem('cutline.projects.v1') ?? '{}');
+    return l.projects?.find((p: { id: string }) => p.id === l.activeId)?.doc?.settings;
+  })).toMatchObject({
     aspect: 'custom', width: 800, height: 1200, background: '#234567', fps: 50,
   });
   await page.reload();
