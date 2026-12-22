@@ -1,7 +1,7 @@
 import type { Clip } from '../types';
 import { clipPieces, interpolatePiece, type TransitionWindow } from '../lib/transitions';
 import { clipSourceTime, clipSpeed } from '../lib/timeline';
-import { dbToGain } from '../lib/time';
+import { scheduleClipGain } from '../lib/audioEnvelope';
 
 /** Schedule exactly the same source-time mapping and fade ramps for preview and MP4. */
 export function scheduleClipAudio(ctx: BaseAudioContext, c: Clip, buf: AudioBuffer,
@@ -19,9 +19,11 @@ export function scheduleClipAudio(ctx: BaseAudioContext, c: Clip, buf: AudioBuff
     const gain = ctx.createGain();
     src.buffer = buf;
     src.playbackRate.value = rate;
-    const volume = dbToGain(c.volumeDb);
-    gain.gain.setValueAtTime(volume*interpolatePiece(p,s,p.gainStart,p.gainEnd),at);
-    gain.gain.linearRampToValueAtTime(volume*interpolatePiece(p,e,p.gainStart,p.gainEnd),at+e-s);
+    const virtualStart=interpolatePiece(p,s,p.virtualStart,p.virtualEnd);
+    const virtualEnd=interpolatePiece(p,e,p.virtualStart,p.virtualEnd);
+    const transitionStart=interpolatePiece(p,s,p.gainStart,p.gainEnd);
+    const transitionEnd=interpolatePiece(p,e,p.gainStart,p.gainEnd);
+    scheduleClipGain(gain.gain,c,s,e,at,{virtualStart,virtualEnd,transitionStart,transitionEnd});
     src.connect(gain).connect(ctx.destination);
     src.start(at,sourceStart,sourceEnd-sourceStart);
     scheduled.push({src,gain});

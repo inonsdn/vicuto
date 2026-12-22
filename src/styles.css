@@ -238,3 +238,14 @@ input[type='range'] { accent-color: var(--accent); }
 .transition-marker { position:absolute; z-index:4; bottom:1px; height:17px; background:#30394f; color:#fff; border:1px solid #a4b5f8; text-align:center; border-radius:3px; font-size:9px; line-height:15px; cursor:pointer; }
 .transition-edge { position:absolute; background:#b4c4fc; border:0; border-radius:2px; height:100%; right:0; top:0; width:6px; padding:0; cursor:ew-resize; touch-action:none; }
 .transition-edge:focus-visible { outline:2px solid white; }
+
+/* Audio automation handles sit inside the audio band, distinct from clip trim edges. */
+.audio-fade { position: absolute; top: 0; bottom: 0; pointer-events: none; z-index: 2; background: rgba(15,17,21,.40); }
+.audio-fade.in { left: 0; clip-path: polygon(0 0, 100% 0, 0 100%); }
+.audio-fade.out { right: 0; clip-path: polygon(0 0, 100% 0, 100% 100%); }
+.fade-handle { position: absolute; top: 0; z-index: 5; width: 10px; height: 8px; transform: translateX(-50%); background: #fbd99a; border: 1px solid #4c3b17; border-radius: 2px; cursor: ew-resize; }
+.volume-curve { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+.volume-key { position: absolute; width: 7px; height: 7px; z-index: 6; transform: translate(-50%, -35%) rotate(45deg); background: white; border: 1px solid #3d3011; cursor: ns-resize; }
+.audio-envelope { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.audio-fade-field { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text2); }
+.audio-fade-field input { width: 58px; }

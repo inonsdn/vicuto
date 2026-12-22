@@ -59,6 +59,11 @@ export interface Clip {
   /** Volume in dB, -30..+12. */
   volumeDb: number;
   muted: boolean;
+  /** Fade lengths in timeline seconds (clamped to the clip duration). */
+  fadeIn?: number;
+  fadeOut?: number;
+  /** Absolute volume in dB at source timestamps. */
+  volumeKeys?: VolumeKey[];
   /** Size, position, crop and opacity of a video clip (missing = defaults). */
   tf?: Transform;
   /** A timeless image with virtual in/out points (not bounded by a media duration). */
@@ -70,6 +75,8 @@ export interface Clip {
   /** Set on text clips; their mediaId is ''. */
   text?: TextStyle;
 }
+
+export interface VolumeKey { time: number; db: number }
 
 export type TextAnim = 'none' | 'fade' | 'slide-up' | 'slide-down' | 'slide-left' | 'slide-right' | 'zoom' | 'pop' | 'typewriter' | 'blur';
 export type TextMotion = 'none' | 'float' | 'pulse' | 'shake' | 'scroll-up' | 'ticker' | 'spin' | 'wave';
