@@ -2,7 +2,9 @@ import {test,expect} from '@playwright/test';
 import path from 'node:path';
 test('customized shortcuts persist and clip/track context menus respect locks',async({page})=>{
   await page.goto('/');await page.evaluate(()=>localStorage.clear());await page.reload();
-  await page.keyboard.press('?');
+  await page.getByRole('button',{name:'Keyboard shortcuts',exact:true}).click();
+  await page.getByRole('button',{name:'Done'}).click();
+  await page.keyboard.press('Shift+/');
   const dlg=page.getByRole('dialog',{name:'Keyboard shortcuts'});
   await expect(dlg).toBeVisible();
   const blade=dlg.getByLabel('Blade all tracks shortcut');
