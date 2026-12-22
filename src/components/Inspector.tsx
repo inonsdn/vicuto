@@ -1,4 +1,6 @@
 import type { Clip, MediaItem, TextStyle, Track, Transform } from '../types';
+import type { ClipLook } from '../lib/visualEffects';
+import { VisualEffectsPanel } from './VisualEffectsPanel';
 import { TransformPanel } from './TransformPanel';
 import { TextPanel } from './TextPanel';
 import { clipEnd, clipLen, clipSpeed, MIN_SPEED, MAX_SPEED } from '../lib/timeline';
@@ -15,10 +17,11 @@ interface Props {
   onMute: () => void;
   onSpeed: (rate: number) => void;
   onTransform: (patch: Partial<Transform> | null, done: boolean) => void;
+  onLook: (look: ClipLook|undefined)=>void;
   onText: (patch: Partial<TextStyle>, done: boolean) => void;
 }
 
-export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText, onSpeed }: Props) {
+export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText, onLook, onSpeed }: Props) {
   return (
     <section aria-label="Clip inspector" className="insp">
       <div className="insp-body">
@@ -183,6 +186,7 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
               <>
                 <div className="sep" />
                 <TransformPanel tf={clip.tf} onChange={onTransform} />
+                <VisualEffectsPanel key={clip.id} look={clip.look} onChange={onLook}/>
               </>
             )}
           </>

@@ -26,7 +26,11 @@ export class TransitionPainter {
       draw(a,tr.left);
       draw(b,tr.right);
       compose(c,this.a,this.b,w,h,tr.transition.kind,progressAt(tr,t));
+      // The composite belongs to one track; use its dominant clip's blend mode.
+      g.save();
+      g.globalCompositeOperation=(progressAt(tr,t)<0.5?tr.left:tr.right).look?.blend??'source-over';
       g.drawImage(this.c,0,0);
+      g.restore();
     }
   }
 }

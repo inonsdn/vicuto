@@ -1,3 +1,5 @@
+import type { ClipLook } from './lib/visualEffects';
+
 export type MediaKind = 'video' | 'audio' | 'image';
 export type TrackId = string;
 export type TrackKind = Exclude<MediaKind, 'image'> | 'text';
@@ -61,6 +63,7 @@ export interface Clip {
   muted: boolean;
   /** Size, position, crop and opacity of a video clip (missing = defaults). */
   tf?: Transform;
+  look?: ClipLook;
   /** A timeless image with virtual in/out points (not bounded by a media duration). */
   still?: true;
   /** Audio/video pieces selected and moved as a linked pair. */

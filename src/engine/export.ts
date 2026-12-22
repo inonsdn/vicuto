@@ -192,11 +192,11 @@ export async function exportMp4(o: ExportOptions): Promise<{ blob: Blob; videoCo
         if (c.still) {
           const image=mediaStore.get(c.mediaId)?.image;
           if(!image) throw new Error(`Cannot read the image ${mediaById.get(c.mediaId)?.name ?? 'file'}.`);
-          drawClip(g,image,image.width,image.height,W,H,c.tf);
+          drawClip(g,image,image.width,image.height,W,H,c.tf, c.look, t-c.start, true);
           return;
         }
         const value = pictures.get(c.id);
-        if (value) drawClip(g,value.canvas as CanvasImageSource,value.canvas.width,value.canvas.height,W,H,c.tf);
+        if (value) drawClip(g,value.canvas as CanvasImageSource,value.canvas.width,value.canvas.height,W,H,c.tf, c.look, t-c.start, true);
       });
       for (const c of vclips) if (i === frameRange.get(c.id)?.[1]) await closeReader(c.id);
       await vSource.add(i / o.fps, 1 / o.fps);
