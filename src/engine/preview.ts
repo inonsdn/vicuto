@@ -1,8 +1,10 @@
-import type { Clip, MediaItem, ProjectSettings, Track } from '../types';
-import { audibleClips, clipEnd, clipsAt, clipSourceTime, clipSpeed, visualClips } from '../lib/timeline';
+import type { Clip, MediaItem, ProjectSettings, Track, Transition } from '../types';
+import { audibleClips, clipEnd, clipSourceTime, clipSpeed, visualClips } from '../lib/timeline';
 import { mediaStore } from '../lib/mediaStore';
-import { dbToGain } from '../lib/time';
 import { pitchPreservedPreviewBuffer } from '../lib/speedAudio';
+import { activeAt, clipExtent, transitionRate, transitionWindows, virtualTime, type TransitionWindow } from '../lib/transitions';
+import { scheduleClipAudio } from './transitionAudio';
+import { TransitionPainter } from './transitionPaint';
 import { DecodedSource } from './decodedSource';
 import { drawClip } from './compose';
 import { settingsOf } from '../lib/projectSettings';
@@ -23,7 +25,7 @@ interface SeekInfo {
 export class PreviewEngine {
   private g: CanvasRenderingContext2D;
   private videos = new Map<string, HTMLVideoElement>();
-  /** WebCodecs decoders for files the <video> player can't play, by media id. */
+  /** WebCodecs decoders for files the <video> player can't play, by clip id. */
   private decoded = new Map<string, DecodedSource | null>();
   private fontWait = new Set<string>();
   private retry = 0;
@@ -34,7 +36,9 @@ export class PreviewEngine {
   private media = new Map<string, MediaItem>();
   private ctx: AudioContext | null = null;
   private sources: AudioScheduledSourceNode[] = [];
-  private gains = new Map<string, GainNode>();
+  private gains: GainNode[] = [];
+  private windows: TransitionWindow[] = [];
+  private painter = new TransitionPainter();
   private audioKey = '';
   private playing = false;
   private starting = false;
@@ -55,19 +59,20 @@ export class PreviewEngine {
     this.g = canvas.getContext('2d')!;
   }
 
-  /** What the audio schedule depends on (not volume, which is changed in place). */
+  /** What the audio schedule depends on. */
   private scheduleKey(clips: Clip[]) {
-    return clips
-      .map((c) => `${c.id}:${c.mediaId}:${c.start}:${c.in}:${c.out}:${clipSpeed(c)}:${c.muted}:${mediaStore.get(c.mediaId)?.audio ? 1 : 0}`)
+    return JSON.stringify(this.windows.map(w => w.transition)) + clips
+      .map((c) => `${c.id}:${c.mediaId}:${c.start}:${c.in}:${c.out}:${clipSpeed(c)}:${c.muted}:${c.volumeDb}:${mediaStore.get(c.mediaId)?.audio ? 1 : 0}`)
       .join('|');
   }
 
-  setData(clips: Clip[], media: MediaItem[], length: number, tracks: Track[], settings?: ProjectSettings) {
+  setData(clips: Clip[], media: MediaItem[], length: number, tracks: Track[], settings?: ProjectSettings, transitions?: Transition[]) {
     this.settings = settingsOf(settings);
     this.visuals = visualClips(clips, tracks);
     this.audible = audibleClips(clips, tracks);
     this.media = new Map(media.map((m) => [m.id, m]));
     this.length = length;
+    this.windows = transitionWindows(clips, transitions);
     const ids = new Set(this.visuals.map((c) => c.id));
     for (const [id, el] of this.videos) {
       const c = clips.find((x) => x.id === id);
@@ -79,9 +84,11 @@ export class PreviewEngine {
         this.videos.delete(id);
       }
     }
+    for (const [id, dec] of this.decoded) {
+      if (!ids.has(id)) { dec?.dispose(); this.decoded.delete(id); }
+    }
     if (this.playing) {
       if (this.scheduleKey(this.audible) !== this.audioKey) this.restartAudio();
-      else for (const c of this.audible) this.gains.get(c.id)?.gain.setTargetAtTime(dbToGain(c.volumeDb), this.ctx!.currentTime, 0.02);
     } else this.draw(this.time);
   }
 
@@ -186,8 +193,8 @@ export class PreviewEngine {
       s.disconnect();
     }
     this.sources = [];
-    for (const g of this.gains.values()) g.disconnect();
-    this.gains.clear();
+    for (const g of this.gains) g.disconnect();
+    this.gains = [];
     this.audioKey = '';
   }
 
@@ -198,13 +205,14 @@ export class PreviewEngine {
     const t = this.currentTime();
     // Prepare bounded pitch-preserved preview buffers before starting the new clock.
     const sounds = this.audible.flatMap((c) => {
-      if (clipEnd(c) <= t) return [];
+      if (clipExtent(c,this.windows)[1] <= t) return [];
       const source = mediaStore.get(c.mediaId)?.audio;
       if (!source) return [];
       const rate = clipSpeed(c);
       // Far-future clips use normal rate scheduling rather than delaying play for a stretch.
-      const stretched = c.start < t + 2 ? pitchPreservedPreviewBuffer(source, c.in, c.out, rate, ctx) : null;
-      return [{ c, buffer: stretched ?? source, rate: stretched ? 1 : rate, stretched: !!stretched }];
+      const hasTransition = this.windows.some(w => w.left.id===c.id || w.right.id===c.id);
+      const stretched = !hasTransition && c.start < t + 2 ? pitchPreservedPreviewBuffer(source, c.in, c.out, rate, ctx) : null;
+      return [{ c, buffer: stretched ?? source, stretched: !!stretched }];
     });
     const now = ctx.currentTime;
     // keep the clock in step with the new schedule
@@ -212,20 +220,11 @@ export class PreviewEngine {
     this.startCtx = now;
     this.startPerf = performance.now();
     this.audioKey = this.scheduleKey(this.audible);
-    for (const { c, buffer, rate, stretched } of sounds) {
-      const end = clipEnd(c);
-      const from = Math.max(t, c.start);
-      const offset = stretched ? from - c.start : clipSourceTime(c, from);
-      if (offset >= buffer.duration) continue;
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-      src.playbackRate.value = rate;
-      const gain = ctx.createGain();
-      gain.gain.value = dbToGain(c.volumeDb);
-      src.connect(gain).connect(ctx.destination);
-      src.start(now + (from - t), offset, Math.min(buffer.duration - offset, (end - from) * rate));
-      this.sources.push(src);
-      this.gains.set(c.id, gain);
+    for (const {c,buffer,stretched} of sounds) {
+      for (const {src,gain} of scheduleClipAudio(ctx,c,buffer,this.windows,t,this.length,now,this.media.get(c.mediaId)?.duration,stretched)) {
+        this.sources.push(src);
+        this.gains.push(gain);
+      }
     }
   }
 
@@ -254,9 +253,8 @@ export class PreviewEngine {
         if (!this.playing) this.draw(this.time);
       });
       el.addEventListener('error', () => {
-        // the browser can't play this file: decode it with WebCodecs instead
-        const mid = el!.dataset.media!;
-        if (!this.decoded.has(mid)) this.useDecoder(mid);
+        // Separate decoders per clip, since transitions may use two times from one file.
+        if (!this.decoded.has(c.id)) this.useDecoder(c);
       });
       el.addEventListener('loadeddata', () => {
         if (!this.playing) this.draw(this.time);
@@ -280,18 +278,19 @@ export class PreviewEngine {
     const { g, canvas } = this;
     const W = canvas.width;
     const H = canvas.height;
-    const vclips = this.visuals.filter((c) => !c.text && !c.still);
-    const visible = clipsAt(this.visuals, t);
-    const active = visible.filter((c) => !c.text && !c.still);
+    const vclips = this.visuals.filter(c => !c.text && !c.still);
+    const visible = this.visuals.filter(c => activeAt(c,this.windows,t));
+    const active = visible.filter(c => !c.text && !c.still);
     const activeIds = new Set(active.map((c) => c.id));
     // get the next clips ready so cuts don't flash black; free elements far from the playhead
     const soon = new Set<string>();
     for (const c of vclips) {
       if (activeIds.has(c.id)) continue;
-      if (c.start > t && c.start - t < 1.5) {
+      const [start] = clipExtent(c,this.windows);
+      if (start > t && start - t < 1.5) {
         soon.add(c.id);
         const el = this.videoFor(c);
-        const at = this.origin(c) + c.in;
+        const at = this.sourceTime(c,start);
         if (el && !el.seeking && Math.abs(el.currentTime - at) > 0.05) el.currentTime = at;
       }
     }
@@ -302,9 +301,9 @@ export class PreviewEngine {
       if (!c || t < c.start - 10 || t > clipEnd(c) + 10 || this.videos.size > 12) this.release(id);
     }
     const layers = active.map((c) => {
-      const dec = this.decoded.get(c.mediaId);
+      const dec = this.decoded.get(c.id);
       if (dec) {
-        dec.request(this.origin(c) + clipSourceTime(c, t), this.playing);
+        dec.request(this.sourceTime(c,t), this.playing);
         return { c, dec, el: null };
       }
       return { c, dec: null, el: this.videoFor(c) };
@@ -325,11 +324,11 @@ export class PreviewEngine {
     g.fillStyle = this.settings.background;
     g.fillRect(0, 0, W, H);
     const byId = new Map(layers.map((layer) => [layer.c.id, layer] as const));
-    for (const c of visible) {
+    this.painter.paint(g,W,H,this.visuals,this.windows,t,(g,c) => {
       if (c.still) {
         const image = mediaStore.get(c.mediaId)?.image;
-        if (image) drawClip(g, image, image.width, image.height, W, H, c.tf);
-        continue;
+        if (image) drawClip(g,image,image.width,image.height,W,H,c.tf);
+        return;
       }
       if (!c.text) {
         const layer = byId.get(c.id);
@@ -339,7 +338,7 @@ export class PreviewEngine {
         } else if (layer?.el && layer.el.readyState >= 2) {
           drawClip(g, layer.el, layer.el.videoWidth, layer.el.videoHeight, W, H, c.tf);
         }
-        continue;
+        return;
       }
       const st = textOf(c.text);
       if (!fontReady(st)) {
@@ -351,14 +350,14 @@ export class PreviewEngine {
           });
         }
       }
-      drawText(g, st, t - c.start, clipEnd(c) - c.start, W, H);
-    }
+      drawText(g, st, this.virtual(c,t)-c.start, clipEnd(c)-c.start, W,H);
+    });
   }
 
-  private useDecoder(mediaId: string) {
-    const rt = mediaStore.get(mediaId);
+  private useDecoder(c: Clip) {
+    const rt = mediaStore.get(c.mediaId);
     if (!rt) return;
-    this.decoded.set(mediaId, null);
+    this.decoded.set(c.id, null);
     const dec = new DecodedSource(rt.file, () => {
       if (!this.playing) this.draw(this.time);
     });
@@ -367,8 +366,9 @@ export class PreviewEngine {
         dec.dispose();
         return;
       }
-      this.decoded.set(mediaId, dec);
-      for (const [id, el] of this.videos) if (el.dataset.media === mediaId) this.release(id);
+      if (!this.decoded.has(c.id)) { dec.dispose(); return; }
+      this.decoded.set(c.id, dec);
+      this.release(c.id);
       if (!this.playing) this.draw(this.time);
     });
   }
@@ -377,20 +377,29 @@ export class PreviewEngine {
     return this.media.get(c.mediaId)?.origin ?? 0;
   }
 
+  private virtual(c: Clip, t: number) {
+    return virtualTime(c,this.windows,t,this.media.get(c.mediaId)?.duration);
+  }
+
+  private sourceTime(c: Clip, t: number) {
+    const m = this.media.get(c.mediaId);
+    return this.origin(c) + Math.max(0,Math.min((m?.duration ?? c.out)-0.001,clipSourceTime(c,this.virtual(c,t))));
+  }
+
   private sync(c: Clip, el: HTMLVideoElement, t: number) {
     {
-      const target = Math.max(this.origin(c) + c.in, this.origin(c) + clipSourceTime(c, t));
-      const rate = clipSpeed(c);
+      const target = this.sourceTime(c,t);
+      const rate = clipSpeed(c)*transitionRate(c,this.windows,t,this.media.get(c.mediaId)?.duration);
+      const ahead = (latency: number) => this.sourceTime(c,t+latency);
       if (this.playing) {
         const info = this.seekInfo.get(el) ?? { at: 0, latency: 0.15, started: 0 };
         this.seekInfo.set(el, info);
         const now = performance.now();
-        const seekAhead = () => Math.min(this.origin(c) + c.out - 0.001, target + info.latency * rate);
         const rateChanged = el.dataset.rate !== String(rate);
         el.dataset.rate = String(rate);
         if (el.paused || rateChanged) {
           if (Math.abs(el.currentTime - target) > 0.05 && !el.seeking) {
-            el.currentTime = Math.max(target, seekAhead());
+            el.currentTime = ahead(info.latency);
             info.at = now;
           }
           el.play().catch(() => {});
@@ -401,11 +410,11 @@ export class PreviewEngine {
           // instead of jumping again and again.
           const drift = target - el.currentTime;
           if (Math.abs(drift) > 1 && now - info.at > 1500) {
-            el.currentTime = Math.max(target, seekAhead());
+            el.currentTime = ahead(info.latency);
             info.at = now;
             el.playbackRate = rate;
           } else if (Math.abs(drift) > 0.04) {
-            el.playbackRate = rate * Math.max(0.75, Math.min(1.5, 1 + drift / rate));
+            el.playbackRate = Math.max(rate * 0.75, Math.min(rate * 1.5, rate + drift));
           } else {
             el.playbackRate = rate;
           }

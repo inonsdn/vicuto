@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Clip, Doc, MediaItem, Track, TrackId, TrackKind } from '../types';
+import type { Clip, Doc, MediaItem, Track, TrackId, TrackKind, TransitionKind } from '../types';
 import { mediaTrackKind } from '../types';
 import { MIN_CLIP, addTrack, getTrack, isLocked, removeTrack, reorderTrack, updateTrack, clipEnd, clipLen, makeRange, snap, snapMove, snapPoints, tracksBetween, updateClip, type Cut } from '../lib/timeline';
 import { canLink, expandSelection, moveSelection, rollTrim, slipTrim, sourceLimit, trimLinked, type DropMode, type EditTool } from '../lib/editing';
+import { adjacentTo, setTransition, transitionWindows, TRANSITION_LABELS, MIN_TRANSITION, type TransitionWindow } from '../lib/transitions';
 import { mediaStore } from '../lib/mediaStore';
 import { dbToFrac, dbToGain, fmtDb, fmtPrecise, fmtShort, fracToDb } from '../lib/time';
 import { dragState } from './dragState';
@@ -396,6 +397,33 @@ export function Timeline(p: Props) {
     if (d?.moved) p.onCommit(d.last, d.base);
   }
 
+  const transitionDrag = useRef<{ base: Doc; window: TransitionWindow; x: number; last: Doc } | null>(null);
+  const windows = useMemo(() => transitionWindows(doc.clips,doc.transitions),[doc.clips,doc.transitions]);
+  const pair = selected ? adjacentTo(doc.clips,selected) : null;
+  const transition = pair ? windows.find(w => w.left.id === pair.left.id && w.right.id === pair.right.id)?.transition : undefined;
+  function resizeDown(e: React.PointerEvent, w: TransitionWindow) {
+    e.stopPropagation(); e.preventDefault();
+    if (isLocked(doc,w.left.track)) return;
+    p.onSelect(w.left.id);
+    transitionDrag.current = {base:doc,window:w,x:e.clientX,last:doc};
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  function resizeMove(e: React.PointerEvent) {
+    const d = transitionDrag.current;
+    if (!d) return;
+    e.stopPropagation();
+    const duration = Math.round((d.window.transition.duration + 2 * (e.clientX-d.x)/pps)*100)/100;
+    d.last = setTransition(d.base,d.window,d.window.transition.kind,duration);
+    p.onLive(d.last);
+  }
+  function resizeUp(e: React.PointerEvent, cancelled = false) {
+    const d = transitionDrag.current;
+    if (!d) return;
+    e.stopPropagation();
+    transitionDrag.current = null;
+    if (cancelled) p.onLive(d.base);
+    else if (d.last !== d.base) p.onCommit(d.last,d.base);
+  }
   const selClip = doc.clips.find((c) => c.id === selected) ?? null;
   const unlocked = (c: Clip) => expandSelection(doc,[c.id]).every(id=>!isLocked(doc,doc.clips.find(x=>x.id===id)!.track));
   const canEdit = doc.clips.some(c => p.selectedIds.includes(c.id) && unlocked(c));
@@ -643,6 +671,22 @@ export function Timeline(p: Props) {
                         onSelect={() => p.onSelect(c.id)}
                       />
                     ))}
+                  {windows.filter(w => w.left.track === tr.id).map(w => (
+                    <div key={w.left.id} className="transition-marker" data-testid="transition-marker"
+                      title={TRANSITION_LABELS[w.transition.kind] + ' · ' + w.transition.duration.toFixed(2) + 's'}
+                      style={{ left: w.start*pps, width: Math.max(10,(w.end-w.start)*pps) }}
+                      onPointerDown={e => {e.stopPropagation(); p.onSelect(w.left.id);}}>
+                      <span aria-hidden>◀▶</span>
+                      <button type="button" className="transition-edge" aria-label="Resize transition" disabled={tr.locked}
+                        onPointerDown={e => resizeDown(e,w)} onPointerMove={resizeMove}
+                        onPointerUp={e => resizeUp(e)} onPointerCancel={e => resizeUp(e,true)}
+                        onKeyDown={e => {
+                          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                          e.stopPropagation(); e.preventDefault();
+                          p.onCommit(setTransition(doc,w,w.transition.kind,w.transition.duration+(e.key==='ArrowRight' ? 0.1 : -0.1)),doc);
+                        }}/>
+                    </div>
+                  ))}
                   {p.cut && !tr.locked && p.cut.tracks.includes(tr.id) && (
                     <div className="cutov" data-testid={`cut-${tr.id}`} style={{ left: p.cut.a * pps, width: Math.max(2, (p.cut.b - p.cut.a) * pps) }} aria-hidden />
                   )}
@@ -659,6 +703,31 @@ export function Timeline(p: Props) {
           <div className="overlay playhead" aria-hidden style={{ left: HEAD + playhead * pps - 1 }} data-testid="playhead" />
         </div>
       </div>
+      <div className="transition-controls" role="group" aria-label="Clip transition">
+        {pair ? <><label>Transition at {fmtPrecise(pair.cut)}
+          <select className="btn" aria-label="Transition" disabled={isLocked(doc,pair.left.track)}
+            value={transition?.kind ?? ''} onChange={e => p.onCommit(setTransition(doc,pair,e.target.value as TransitionKind || null,transition?.duration ?? 1),doc)}>
+            <option value="">None</option>
+            {(Object.entries(TRANSITION_LABELS) as [TransitionKind,string][]).filter(([kind]) => getTrack(doc,pair.left.track)?.kind !== 'audio' || kind === 'dissolve')
+              .map(([kind,label]) => <option key={kind} value={kind}>{getTrack(doc,pair.left.track)?.kind === 'audio' ? 'Audio crossfade' : label}</option>)}
+          </select>
+        </label>
+        {transition && <label>Duration (s)
+          <input className="text transition-duration" aria-label="Transition duration" key={pair.left.id+':'+transition.duration}
+            type="number" min={MIN_TRANSITION} max={pair.maxDuration} step={0.05} defaultValue={Number(transition.duration.toFixed(3))}
+            disabled={isLocked(doc,pair.left.track)} onBlur={e => {
+              const duration = e.currentTarget.valueAsNumber;
+              if (Number.isFinite(duration)) p.onCommit(setTransition(doc,pair,transition.kind,duration),doc);
+              e.currentTarget.value = String(Number((Number.isFinite(duration) ? Math.min(pair.maxDuration,Math.max(MIN_TRANSITION,duration)) : transition.duration).toFixed(3)));
+            }} onKeyDown={e => {
+              e.stopPropagation();
+              if (e.key === 'Enter') e.currentTarget.blur();
+              if (e.key === 'Escape') { e.currentTarget.value = String(transition.duration); e.currentTarget.blur(); }
+            }}/>
+        </label>}
+        {transition && <span className="sub">Drag the transition edge to resize</span>}</> : <span className="sub">Select a clip next to another clip on the same track to add a transition.</span>}
+      </div>
+
       <p className="shortcuts">
         <kbd>Space</kbd> play · <kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>B</kbd> blade all · <kbd>Del</kbd> remove · <kbd>Shift</kbd>+<kbd>Del</kbd> ripple · <kbd>Shift</kbd>+click or drag marquee to select multiple clips · <kbd>R</kbd> range tool (drag to pick a part, then <kbd>Del</kbd>) · <kbd>A</kbd> select tool · <kbd>T</kbd> add text · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy and paste a clip at the playhead ·{' '}
         <kbd>I</kbd>/<kbd>O</kbd> set range (right-click the range to clear it) · drag the red playhead to scrub · <kbd>Shift</kbd>+scroll move sideways · <kbd>Ctrl</kbd>+scroll zoom · drag clip edges to trim or extend

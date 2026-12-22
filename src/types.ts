@@ -156,6 +156,15 @@ export interface Transform {
 
 export const DEFAULT_TF: Transform = { x: 0, y: 0, scale: 1, rotation: 0, cropL: 0, cropR: 0, cropT: 0, cropB: 0, opacity: 1 };
 
+export type TransitionKind = 'dissolve' | 'dip-black' | 'dip-white' | 'wipe-left' | 'wipe-right' | 'wipe-up' | 'wipe-down' | 'slide' | 'zoom';
+export interface Transition {
+  leftId: string;
+  rightId: string;
+  kind: TransitionKind;
+  /** Total duration centered on the cut, in timeline seconds. */
+  duration: number;
+}
+
 export interface Range {
   a: number;
   b: number;
@@ -182,6 +191,7 @@ export interface Doc {
   /** Manual timeline length in seconds. The real length is max(length, end of last clip). */
   length: number;
   range: Range | null;
+  transitions?: Transition[];
 }
 
 /** The initial and legacy v1 track layout. IDs are preserved during migration. */
