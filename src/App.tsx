@@ -24,6 +24,8 @@ import {
 } from './lib/timeline';
 import { bladeAt, closeGap, deleteSelection, dropMedia, editRange, expandSelection, linkSelection, separateAudio, sourceLimit, trimLinked, unlinkSelection, type DropMode, type EditTool } from './lib/editing';
 import { nextEdit, zoomFitIndex } from './lib/navigation';
+import { chordOf,findAction,loadShortcuts,saveShortcuts,formatShortcut,keysFor,type ShortcutMap } from './lib/shortcuts';
+import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { ensureAudio, guessKind, probeFile } from './lib/media';
 import { mediaStore } from './lib/mediaStore';
 import { importAudioFromUrl } from './lib/urlAudio';
@@ -69,7 +71,8 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [zoomI, setZoomI] = useState(ZOOMS.indexOf(BASE_ZOOM));
   const [snapOn, setSnapOn] = useState(true);
-  const [dialog, setDialog] = useState<'audio' | 'export' | null>(null);
+  const [dialog, setDialog] = useState<'audio' | 'export' | 'shortcuts' | null>(null);
+  const [shortcuts,setShortcuts]=useState<ShortcutMap>(loadShortcuts);
   const [busy, setBusy] = useState(saved?.media.length ?? 0); // files being restored count as busy
   const [highlight, setHighlight] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -339,45 +342,29 @@ export default function App() {
       if (dialog) return;
       const tgt = e.target as HTMLElement;
       if (tgt.closest('input, textarea, select, [contenteditable]')) return;
-      const mod = e.ctrlKey || e.metaKey;
-      const k = e.key.toLowerCase();
-      if (mod && k === 'z') {
-        e.preventDefault();
-        dispatch({ type: e.shiftKey ? 'redo' : 'undo' });
-      } else if (mod && k === 'y') {
-        e.preventDefault();
-        dispatch({ type: 'redo' });
-      } else if (mod && k === 'c') {
-        copy();
-      } else if (e.key === ' ') {
-        // real buttons handle Space themselves; timeline clips and the ruler don't
-        if (tgt.closest('button') && !tgt.closest('[data-clip-id]')) return;
-        e.preventDefault();
-        togglePlay();
-      } else if ((mod && k === 'b') || (!mod && k === 's')) {
-        e.preventDefault();
-        split(true);
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selected || cut) {
-          e.preventDefault();
-          remove(e.shiftKey);
-        }
-      } else if (!mod && k === 'i') setIn();
-      else if (!mod && k === 'o') setOut();
-      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); seek(nextEdit(doc,playhead,e.key === 'ArrowUp' ? -1 : 1)); }
-      else if (e.key === 'Home') seek(0);
-      else if (e.key === 'End') seek(length);
-      else if (!mod && k === 'r') setTool('range');
-      else if (!mod && k === 't') {
-        e.preventDefault();
-        addTextAt();
-      }
-      else if (!mod && k === 'a') {
-        setTool('select');
-        setCut(null);
-      } else if (e.key === 'Escape') {
-        setSelected(null);
-        setCut(null);
+      const chord=chordOf(e);if(!chord)return;
+      const action=findAction(chord,shortcuts);if(!action)return;
+      if(action==='play'&&e.key===' '&&tgt.closest('button')&&!tgt.closest('[data-clip-id]'))return;
+      // Native paste retains support for clipboard files and internal clip copies.
+      if(action==='paste'&&chord==='Mod+V')return;
+      e.preventDefault();
+      switch(action){
+        case 'undo':case 'redo':dispatch({type:action});break;
+        case 'copy':copy();break;
+        case 'paste':paste();break;
+        case 'play':togglePlay();break;
+        case 'blade':split(true);break;
+        case 'remove':case 'ripple':if(selected||cut)remove(action==='ripple');break;
+        case 'rangeIn':setIn();break;
+        case 'rangeOut':setOut();break;
+        case 'previous':case 'next':seek(nextEdit(doc,playhead,action==='previous'?-1:1));break;
+        case 'start':seek(0);break;
+        case 'end':seek(length);break;
+        case 'rangeTool':setTool('range');break;
+        case 'selectTool':setTool('select');setCut(null);break;
+        case 'addText':addTextAt();break;
+        case 'clear':setSelected(null);setCut(null);break;
+        case 'sheet':setDialog('shortcuts');break;
       }
     };
     const onPaste = (e: ClipboardEvent) => {
@@ -389,7 +376,7 @@ export default function App() {
         importFiles(files).then((added) => {
           if (added.length) toast(`Pasted ${added.length} ${added.length === 1 ? 'file' : 'files'} into the source bin.`);
         });
-      } else if (clipboard.current) {
+      } else if (clipboard.current && findAction('Mod+V',shortcuts)==='paste') {
         e.preventDefault();
         paste();
       }
@@ -400,7 +387,7 @@ export default function App() {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('paste', onPaste);
     };
-  }, [dialog, copy, paste, split, remove, selected, cut, addTextAt, setIn, setOut, seek, length, togglePlay, importFiles, toast, setSelected, doc, playhead]);
+  }, [dialog, copy, paste, split, remove, selected, cut, addTextAt, setIn, setOut, seek, length, togglePlay, importFiles, toast, setSelected, doc, playhead, shortcuts]);
 
   // drop files anywhere on the page
   useEffect(() => {
@@ -468,12 +455,13 @@ export default function App() {
           </span>
         )}
         <div className="grow" />
-        <button className="btn icon" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!hist.past.length} onClick={() => dispatch({ type: 'undo' })}>
+        <button className="btn icon" aria-label="Undo" title={'Undo ('+keysFor('undo',shortcuts).map(formatShortcut).join(' / ')+')'} disabled={!hist.past.length} onClick={() => dispatch({ type: 'undo' })}>
           <IUndo />
         </button>
-        <button className="btn icon" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!hist.future.length} onClick={() => dispatch({ type: 'redo' })}>
+        <button className="btn icon" aria-label="Redo" title={'Redo ('+keysFor('redo',shortcuts).map(formatShortcut).join(' / ')+')'} disabled={!hist.future.length} onClick={() => dispatch({ type: 'redo' })}>
           <IRedo />
         </button>
+        <button className="btn" title="Keyboard shortcuts (?)" onClick={()=>setDialog('shortcuts')} aria-label="Keyboard shortcuts">?</button>
         <button
           className="btn primary"
           style={{ height: 36, padding: '0 16px' }}
@@ -650,6 +638,7 @@ export default function App() {
         onZoom={(dir) => setZoomI((i) => Math.max(0, Math.min(ZOOMS.length - 1, i + dir)))}
       />
 
+      {dialog==='shortcuts'&&<ShortcutsDialog map={shortcuts} onClose={()=>setDialog(null)} onChange={map=>{setShortcuts(map);if(!saveShortcuts(map))toast('Could not save keyboard shortcut preferences.',true);}}/>}
       {dialog === 'audio' && (
         <AudioUrlDialog
           onClose={() => setDialog(null)}
