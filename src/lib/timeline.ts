@@ -289,7 +289,7 @@ export function setClipSpeed(doc: Doc, id: string, requested: number): Doc {
   return normalize({ ...doc, clips: doc.clips.map((item) => changed.get(item.id) ?? item) });
 }
 
-export function updateClip(doc: Doc, id: string, patch: Partial<Pick<Clip, 'volumeDb' | 'muted' | 'tf'>>): Doc {
+export function updateClip(doc: Doc, id: string, patch: Partial<Pick<Clip, 'volumeDb' | 'muted' | 'tf' | 'look'>>): Doc {
   const c = doc.clips.find((x) => x.id === id);
   if (!c || isLocked(doc, c.track)) return doc;
   if (Object.entries(patch).every(([k, v]) => c[k as keyof Clip] === v)) return doc;

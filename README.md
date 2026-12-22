@@ -64,3 +64,9 @@ The built `dist/` folder is a static site that can be hosted anywhere (GitHub Pa
 Select a clip with an adjacent clip on the same track. Choose Cross-dissolve, Dip to black/white, a directional wipe, Slide or Zoom in the transition controls (audio tracks offer audio crossfade). Set the duration or drag the right edge of the transition marker. To remove it, choose None. The marker also supports arrow-key resizing. Undo/redo and project saves include transitions. Locked tracks cannot be edited.
 
 Transitions are centered on the cut and limited by both clip durations; clips retain their timeline positions. Available source handles extend the footage into the overlap. With no source handle, a continuous slowed edge sample supplies the overlap (linked audio follows this time mapping, so its pitch can change). All transition kinds crossfade linked audio; preview and export use the same mapping, compositor and gain ramps.
+
+### Color adjustments
+
+Select a video or still-image clip and open **Color adjustments** in the Inspector. Adjust brightness, contrast, saturation, temperature, tint, exposure, highlights, shadows, vignette, sharpen or blur; choose a filter preset; import a 3D .cube LUT (2–65 grid, RGB8, custom domain supported). Changes are non-destructive and undoable.
+
+All adjustments share a WebGL2 GPU processing pass between preview and export. Ordinary clips bypass shader processing. WebGL2 and hardware acceleration are required; when the context is unavailable preview remains usable and export reports the error rather than dropping effects. Frame rates depend on source footage and GPU; software-rendered CI is not a representative laptop performance benchmark.
