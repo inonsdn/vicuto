@@ -327,16 +327,16 @@ export class PreviewEngine {
     this.painter.paint(g,W,H,this.visuals,this.windows,t,(g,c) => {
       if (c.still) {
         const image = mediaStore.get(c.mediaId)?.image;
-        if (image) drawClip(g,image,image.width,image.height,W,H,c.tf);
+        if (image) drawClip(g,image,image.width,image.height,W,H,c.tf, c.look, false);
         return;
       }
       if (!c.text) {
         const layer = byId.get(c.id);
         if (layer?.dec?.frame) {
           const frame = layer.dec.frame.canvas;
-          drawClip(g, frame as CanvasImageSource, frame.width, frame.height, W, H, c.tf);
+          drawClip(g, frame as CanvasImageSource, frame.width, frame.height, W, H, c.tf, c.look, false);
         } else if (layer?.el && layer.el.readyState >= 2) {
-          drawClip(g, layer.el, layer.el.videoWidth, layer.el.videoHeight, W, H, c.tf);
+          drawClip(g, layer.el, layer.el.videoWidth, layer.el.videoHeight, W, H, c.tf, c.look, false);
         }
         return;
       }

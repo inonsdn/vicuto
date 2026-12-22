@@ -575,6 +575,7 @@ export default function App() {
               if (next !== base) commit(next, base);
             } else live(next);
           }}
+          onLook={look=>selClip && commit(updateClip(doc,selClip.id,{look}))}
           onMute={() => selClip && commit(updateClip(doc, selClip.id, { muted: !selClip.muted }))}
           onText={(patch, done) => {
             if (!selClip || isLocked(doc, selClip.track)) return;
