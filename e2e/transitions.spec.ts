@@ -33,6 +33,7 @@ test('adjacent transition controls, preview pixels, exported overlap and linked 
   await page.getByRole('spinbutton',{name:'Transition duration'}).fill('1');
   await page.getByRole('spinbutton',{name:'Transition duration'}).press('Enter');
   await expect(page.getByRole('spinbutton',{name:'Transition duration'})).toHaveValue('1');
+  await page.getByTestId('ruler').scrollIntoViewIfNeeded();
   const ruler=(await page.getByTestId('ruler').boundingBox())!;
   await page.mouse.click(ruler.x+28,ruler.y+10);
   await expect(page.getByTestId('ruler')).toHaveAttribute('aria-valuenow','2');

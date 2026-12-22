@@ -553,31 +553,6 @@ export function Timeline(p: Props) {
         </button>
       </div>
 
-      <div className="transition-controls" role="group" aria-label="Clip transition">
-        {pair ? <><label>Transition at {fmtPrecise(pair.cut)}
-          <select className="btn" aria-label="Transition" disabled={isLocked(doc,pair.left.track)}
-            value={transition?.kind ?? ''} onChange={e => p.onCommit(setTransition(doc,pair,e.target.value as TransitionKind || null,transition?.duration ?? 1),doc)}>
-            <option value="">None</option>
-            {(Object.entries(TRANSITION_LABELS) as [TransitionKind,string][]).filter(([kind]) => getTrack(doc,pair.left.track)?.kind !== 'audio' || kind === 'dissolve')
-              .map(([kind,label]) => <option key={kind} value={kind}>{getTrack(doc,pair.left.track)?.kind === 'audio' ? 'Audio crossfade' : label}</option>)}
-          </select>
-        </label>
-        {transition && <label>Duration (s)
-          <input className="text transition-duration" aria-label="Transition duration" key={pair.left.id+':'+transition.duration}
-            type="number" min={MIN_TRANSITION} max={pair.maxDuration} step={0.05} defaultValue={Number(transition.duration.toFixed(3))}
-            disabled={isLocked(doc,pair.left.track)} onBlur={e => {
-              const duration = e.currentTarget.valueAsNumber;
-              if (Number.isFinite(duration)) p.onCommit(setTransition(doc,pair,transition.kind,duration),doc);
-              e.currentTarget.value = String(Number((Number.isFinite(duration) ? Math.min(pair.maxDuration,Math.max(MIN_TRANSITION,duration)) : transition.duration).toFixed(3)));
-            }} onKeyDown={e => {
-              e.stopPropagation();
-              if (e.key === 'Enter') e.currentTarget.blur();
-              if (e.key === 'Escape') { e.currentTarget.value = String(transition.duration); e.currentTarget.blur(); }
-            }}/>
-        </label>}
-        {transition && <span className="sub">Drag the transition edge to resize</span>}</> : <span className="sub">Select a clip next to another clip on the same track to add a transition.</span>}
-      </div>
-
       <div className="tl-scroll" ref={scrollRef} data-testid="tl-scroll">
         <div className="tl-inner" ref={innerRef} style={{ width: HEAD + laneW }}>
           <div className="tl-row">
@@ -747,6 +722,31 @@ export function Timeline(p: Props) {
           <div className="overlay playhead" aria-hidden style={{ left: HEAD + playhead * pps - 1 }} data-testid="playhead" />
         </div>
       </div>
+      <div className="transition-controls" role="group" aria-label="Clip transition">
+        {pair ? <><label>Transition at {fmtPrecise(pair.cut)}
+          <select className="btn" aria-label="Transition" disabled={isLocked(doc,pair.left.track)}
+            value={transition?.kind ?? ''} onChange={e => p.onCommit(setTransition(doc,pair,e.target.value as TransitionKind || null,transition?.duration ?? 1),doc)}>
+            <option value="">None</option>
+            {(Object.entries(TRANSITION_LABELS) as [TransitionKind,string][]).filter(([kind]) => getTrack(doc,pair.left.track)?.kind !== 'audio' || kind === 'dissolve')
+              .map(([kind,label]) => <option key={kind} value={kind}>{getTrack(doc,pair.left.track)?.kind === 'audio' ? 'Audio crossfade' : label}</option>)}
+          </select>
+        </label>
+        {transition && <label>Duration (s)
+          <input className="text transition-duration" aria-label="Transition duration" key={pair.left.id+':'+transition.duration}
+            type="number" min={MIN_TRANSITION} max={pair.maxDuration} step={0.05} defaultValue={Number(transition.duration.toFixed(3))}
+            disabled={isLocked(doc,pair.left.track)} onBlur={e => {
+              const duration = e.currentTarget.valueAsNumber;
+              if (Number.isFinite(duration)) p.onCommit(setTransition(doc,pair,transition.kind,duration),doc);
+              e.currentTarget.value = String(Number((Number.isFinite(duration) ? Math.min(pair.maxDuration,Math.max(MIN_TRANSITION,duration)) : transition.duration).toFixed(3)));
+            }} onKeyDown={e => {
+              e.stopPropagation();
+              if (e.key === 'Enter') e.currentTarget.blur();
+              if (e.key === 'Escape') { e.currentTarget.value = String(transition.duration); e.currentTarget.blur(); }
+            }}/>
+        </label>}
+        {transition && <span className="sub">Drag the transition edge to resize</span>}</> : <span className="sub">Select a clip next to another clip on the same track to add a transition.</span>}
+      </div>
+
       <p className="shortcuts">
         <kbd>Space</kbd> play · <kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>B</kbd> blade all · <kbd>Del</kbd> remove · <kbd>Shift</kbd>+<kbd>Del</kbd> ripple · <kbd>Shift</kbd>+click or drag marquee to select multiple clips · <kbd>R</kbd> range tool (drag to pick a part, then <kbd>Del</kbd>) · <kbd>A</kbd> select tool · <kbd>T</kbd> add text · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy and paste a clip at the playhead ·{' '}
         <kbd>I</kbd>/<kbd>O</kbd> set range (right-click the range to clear it) · drag the red playhead to scrub · <kbd>Shift</kbd>+scroll move sideways · <kbd>Ctrl</kbd>+scroll zoom · drag clip edges to trim or extend
