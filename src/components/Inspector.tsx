@@ -1,7 +1,7 @@
 import type { Clip, MediaItem, TextStyle, Track, Transform } from '../types';
 import { TransformPanel } from './TransformPanel';
 import { TextPanel } from './TextPanel';
-import { clipEnd, clipLen, clipSpeed, MIN_SPEED, MAX_SPEED } from '../lib/timeline';
+import { clipEnd, clipLen, clipSpeed, isFrozen, isReversed, hasRamp, MIN_SPEED, MAX_SPEED } from '../lib/timeline';
 import { fmtDb, fmtPrecise } from '../lib/time';
 import { IMuted, ISpeaker } from './Icons';
 
@@ -14,11 +14,19 @@ interface Props {
   onVolume: (db: number, commit: boolean) => void;
   onMute: () => void;
   onSpeed: (rate: number) => void;
+  onRamp: (start: number, end: number) => void;
+  onReverse: () => void;
+  onFreeze: () => void;
+  freezeAllowed: boolean;
   onTransform: (patch: Partial<Transform> | null, done: boolean) => void;
   onText: (patch: Partial<TextStyle>, done: boolean) => void;
 }
 
-export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText, onSpeed }: Props) {
+export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, onMute, onTransform, onText, onSpeed, onRamp, onReverse, onFreeze, freezeAllowed }: Props) {
+  const frozen = !!clip && isFrozen(clip);
+  const reversed = !!clip && isReversed(clip);
+  const ramped = !!clip && hasRamp(clip);
+  const temporalEdges = clip?.still || frozen || reversed || ramped;
   return (
     <section aria-label="Clip inspector" className="insp">
       <div className="insp-body">
@@ -57,27 +65,27 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
               </span>
             </div>
             <div className="insp-grid">
-              <span style={{ color: 'var(--text2)' }}>{clip.still ? 'Start' : 'Source in'}</span>
+              <span style={{ color: 'var(--text2)' }}>{temporalEdges ? 'Start' : 'Source in'}</span>
               <div className="stepper">
-                <button onClick={() => onTrimIn(-1)} aria-label="Extend start by 1 second" disabled={clip.still ? clip.start <= 0 : clip.in <= 0}>
+                <button onClick={() => onTrimIn(-1)} aria-label="Extend start by 1 second" disabled={ramped || (clip.still || frozen ? clip.start <= 0 : reversed ? clip.out >= media.duration - 1e-6 : clip.in <= 0)}>
                   −
                 </button>
                 <span className="tc" style={{ minWidth: 58, textAlign: 'center' }} data-testid="src-in">
-                  {fmtPrecise(clip.still ? clip.start : clip.in)}
+                  {fmtPrecise(temporalEdges ? clip.start : clip.in)}
                 </span>
                 <button onClick={() => onTrimIn(1)} aria-label="Trim start by 1 second">
                   +
                 </button>
               </div>
-              <span style={{ color: 'var(--text2)' }}>{clip.still ? 'End' : 'Source out'}</span>
+              <span style={{ color: 'var(--text2)' }}>{temporalEdges ? 'End' : 'Source out'}</span>
               <div className="stepper">
                 <button onClick={() => onTrimOut(-1)} aria-label="Trim end by 1 second">
                   −
                 </button>
                 <span className="tc" style={{ minWidth: 58, textAlign: 'center' }} data-testid="src-out">
-                  {fmtPrecise(clip.still ? clipEnd(clip) : clip.out)}
+                  {fmtPrecise(temporalEdges ? clipEnd(clip) : clip.out)}
                 </span>
-                <button onClick={() => onTrimOut(1)} aria-label="Extend end by 1 second" disabled={!clip.still && clip.out >= media.duration - 1e-6}>
+                <button onClick={() => onTrimOut(1)} aria-label="Extend end by 1 second" disabled={ramped || (!clip.still && !frozen && (reversed ? clip.in <= 0 : clip.out >= media.duration - 1e-6))}>
                   +
                 </button>
               </div>
@@ -85,7 +93,7 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
               <span className="tc" style={{ textAlign: 'right' }} data-testid="clip-dur">
                 {fmtPrecise(clipLen(clip))}
               </span>
-              {!clip.still && <>
+              {!clip.still && !frozen && <>
               <label htmlFor="clip-speed" style={{ color: 'var(--text2)' }}>Playback speed</label>
               <div className="stepper">
                 <input id="clip-speed" key={`${clip.id}:${clipSpeed(clip)}`} type="number" 
@@ -95,7 +103,7 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
                     const value = e.currentTarget.valueAsNumber;
                     const next = Number.isFinite(value) ? Math.round(Math.min(MAX_SPEED, Math.max(MIN_SPEED, value)) * 100) / 100 : clipSpeed(clip);
                     e.currentTarget.value = String(next);
-                    onSpeed(next);
+                    if (Math.abs(next - clipSpeed(clip)) > 1e-9) onSpeed(next);
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') e.currentTarget.blur();
@@ -107,7 +115,8 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
               </div>
               </>}
             </div>
-            {!clip.still && <>
+            {frozen && <span className="sub">Held frame at {fmtPrecise(clip.freezeFrame!)} in the source.</span>}
+            {!clip.still && !frozen && <>
             <div className="usedbar" aria-hidden>
               <div
                 style={{
@@ -120,9 +129,29 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
             <span className="sub" style={{ marginTop: -8 }}>
               Used part of the source file
             </span>
+            <div className="sep" />
+            <button className="btn" aria-pressed={reversed} onClick={onReverse}>Reverse clip</button>
+            {track?.kind === 'video' && <button className="btn" disabled={!freezeAllowed} title="Insert a 2-second held frame at the playhead" onClick={onFreeze}>Freeze frame (2 s)</button>}
+            <form key={`${clip.id}:${clip.speedRamp?.start}:${clip.speedRamp?.end}:${clipSpeed(clip)}`} onSubmit={(event) => {
+              event.preventDefault();
+              const data = new FormData(event.currentTarget);
+              onRamp(Number(data.get('ramp-start')), Number(data.get('ramp-end')));
+            }} className="insp-grid">
+              <label htmlFor="ramp-start">Ramp start rate</label>
+              <input id="ramp-start" name="ramp-start" type="number" required min={MIN_SPEED} max={MAX_SPEED} step={0.01} defaultValue={clip.speedRamp?.start ?? clipSpeed(clip)} />
+              <label htmlFor="ramp-end">Ramp end rate</label>
+              <input id="ramp-end" name="ramp-end" type="number" required min={MIN_SPEED} max={MAX_SPEED} step={0.01} defaultValue={clip.speedRamp?.end ?? clipSpeed(clip)} />
+              <button className="btn" type="submit" style={{ gridColumn: '1 / -1' }}>Apply speed ramp</button>
+              {ramped && <div style={{ gridColumn: '1 / -1', display: 'grid', gap: 4 }}>
+                <div role="img" aria-label={`Linear speed curve from ${clip.speedRamp!.start}× to ${clip.speedRamp!.end}×`} style={{ height: 44, position: 'relative', border: '1px solid var(--line)', overflow: 'hidden' }}>
+                  <span style={{ display: 'block', position: 'absolute', inset: '0', background: 'var(--accent)', opacity: 0.7, clipPath: `polygon(0 ${100 * (1 - clip.speedRamp!.start / MAX_SPEED)}%, 100% ${100 * (1 - clip.speedRamp!.end / MAX_SPEED)}%, 100% 100%, 0 100%)` }} />
+                </div>
+                <button type="button" className="btn" onClick={() => onSpeed(clipSpeed(clip))}>Use constant speed</button>
+              </div>}
+            </form>
             </>}
             <div className="sep" />
-            {media.hasAudio ? (
+            {media.hasAudio && !frozen ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div
                   style={{
@@ -176,7 +205,7 @@ export function Inspector({ clip, track, media, onTrimIn, onTrimOut, onVolume, o
               </div>
             ) : (
               <span className="sub" style={{ fontSize: 12.5 }}>
-                {clip.still ? 'This still image has no sound.' : 'This video has no sound.'}
+                {frozen ? 'A held frame is silent.' : clip.still ? 'This still image has no sound.' : 'This video has no sound.'}
               </span>
             )}
             {track?.kind === 'video' && (

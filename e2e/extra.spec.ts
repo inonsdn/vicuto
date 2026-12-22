@@ -643,3 +643,80 @@ test('constant 2x speed changes timeline duration and source-time mapping in pre
   await expect(speed).toHaveValue('2');
   await expect(page.getByTestId('clip-dur')).toHaveText('0:02.0');
 });
+
+test('reverse and held frame export the same images as preview and preserve the audio gap', async ({ page }) => {
+  await importFiles(page, [gen('speed.mp4')]);
+  await page.getByRole('button', { name: 'Add speed.mp4 to timeline' }).click();
+  await page.getByRole('button', { name: 'Reverse clip' }).click();
+  await expect(page.getByRole('button', { name: 'Reverse clip' })).toHaveAttribute('aria-pressed', 'true');
+  const px = () => page.getByTestId('preview-canvas').evaluate((c: HTMLCanvasElement) =>
+    Array.from(c.getContext('2d')!.getImageData(Math.floor(c.width / 2), Math.floor(c.height / 2), 1, 1).data).slice(0, 3));
+  await seekTo(page, 0.5);
+  await expect.poll(async () => isBlue(await px())).toBe(true);
+  await seekTo(page, 3.5);
+  await expect.poll(async () => isRed(await px())).toBe(true);
+  await seekTo(page, 1);
+  await page.getByRole('button', { name: 'Freeze frame (2 s)' }).click();
+  await expect(lane(page, 'V1').getByTestId('clip')).toHaveCount(3);
+  await expect(page.getByTestId('clip-dur')).toHaveText('0:02.0');
+  await seekTo(page, 2);
+  await expect.poll(async () => isBlue(await px())).toBe(true);
+  await seekTo(page, 5.5);
+  await expect.poll(async () => isRed(await px())).toBe(true);
+  await shortenTo10(page);
+  const file = await exportAndDownload(page, { fps: '24' });
+  expect(isBlue(frameColor(file, 0.5))).toBe(true);
+  expect(isBlue(frameColor(file, 2))).toBe(true);
+  expect(isRed(frameColor(file, 5.5))).toBe(true);
+  expect(meanVolume(file, 0.2, 0.3)).toBeGreaterThan(-35);
+  expect(meanVolume(file, 1.5, 1)).toBeLessThan(-55);
+  expect(meanVolume(file, 4.5, 0.5)).toBeGreaterThan(-35);
+  expect(meanVolume(file, 6.5, 0.5)).toBeLessThan(-55);
+});
+
+test('speed ramp shares source timing between preview and real export', async ({ page }) => {
+  await importFiles(page, [gen('speed.mp4')]);
+  await page.getByRole('button', { name: 'Add speed.mp4 to timeline' }).click();
+  await page.getByLabel('Ramp start rate').fill('0.5');
+  await page.getByLabel('Ramp end rate').fill('3.5');
+  await page.getByRole('button', { name: 'Apply speed ramp' }).click();
+  await expect(page.getByTestId('clip-dur')).toHaveText('0:02.0');
+  const px = () => page.getByTestId('preview-canvas').evaluate((c: HTMLCanvasElement) =>
+    Array.from(c.getContext('2d')!.getImageData(Math.floor(c.width / 2), Math.floor(c.height / 2), 1, 1).data).slice(0, 3));
+  await seekTo(page, 1);
+  await expect.poll(async () => isRed(await px())).toBe(true);
+  await seekTo(page, 1.5);
+  await expect.poll(async () => isBlue(await px())).toBe(true);
+  await shortenTo10(page);
+  const file = await exportAndDownload(page, { fps: '24' });
+  expect(isRed(frameColor(file, 1))).toBe(true);
+  expect(isBlue(frameColor(file, 1.5))).toBe(true);
+  expect(isBlack(frameColor(file, 2.5))).toBe(true);
+  expect(meanVolume(file, 0.3, 0.2)).toBeGreaterThan(-35);
+  expect(meanVolume(file, 1.5, 0.2)).toBeGreaterThan(-35);
+  expect(meanVolume(file, 2.3, 0.4)).toBeLessThan(-55);
+});
+
+test('frame-step and J/K/L shuttle operate from focused ruler', async ({ page }) => {
+  await seekTo(page, 2);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByTestId('timecode')).toContainText('00:00:02.03');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByTestId('timecode')).toContainText('00:00:02.00');
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect(page.getByTestId('timecode')).toContainText('00:00:03.00');
+  await page.keyboard.press('j');
+  await expect(page.getByLabel('Shuttle rate')).toHaveText('−1×');
+  await page.keyboard.press('j');
+  await expect(page.getByLabel('Shuttle rate')).toHaveText('−2×');
+  await page.waitForTimeout(300);
+  await page.keyboard.press('k');
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  expect(Number(await page.getByTestId('ruler').getAttribute('aria-valuenow'))).toBeLessThan(2.8);
+  await page.keyboard.press('l');
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await page.keyboard.press('l');
+  await expect(page.getByLabel('Shuttle rate')).toHaveText('2×');
+  await page.keyboard.press('k');
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+});

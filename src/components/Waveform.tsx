@@ -1,8 +1,11 @@
 import { useEffect, useRef } from 'react';
 import { PEAKS_PER_SEC } from '../lib/mediaStore';
+import type { Clip } from '../types';
+import { clipLen, clipSourceTime, isReversed, hasRamp } from '../lib/retiming';
 
 interface Props {
   peaks: Float32Array | undefined;
+  clip?: Clip;
   from: number;
   to: number;
   width: number;
@@ -21,7 +24,7 @@ function waveHeight(amp: number): number {
 }
 
 /** Draws the sound of [from, to) seconds of a source as a mirrored waveform. */
-export function Waveform({ peaks, from, to, width, height, gain, color, bottom = 0, anchor = 'bottom' }: Props) {
+export function Waveform({ peaks, clip, from, to, width, height, gain, color, bottom = 0, anchor = 'bottom' }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const cw = Math.max(1, Math.min(4000, Math.round(width)));
   useEffect(() => {
@@ -38,14 +41,18 @@ export function Waveform({ peaks, from, to, width, height, gain, color, bottom =
     const H = c.height;
     const mid = H / 2;
     const perPx = ((to - from) * PEAKS_PER_SEC) / W;
+    const remap = clip && (isReversed(clip) || hasRamp(clip));
+    const len = clip ? clipLen(clip) : 0;
     for (let x = 0; x < W; x++) {
-      const i0 = Math.floor(from * PEAKS_PER_SEC + x * perPx);
-      const i1 = Math.max(i0 + 1, Math.floor(from * PEAKS_PER_SEC + (x + 1) * perPx));
+      const a = clip && remap ? clipSourceTime(clip, clip.start + x / W * len) * PEAKS_PER_SEC : from * PEAKS_PER_SEC + x * perPx;
+      const b = clip && remap ? clipSourceTime(clip, clip.start + (x + 1) / W * len) * PEAKS_PER_SEC : from * PEAKS_PER_SEC + (x + 1) * perPx;
+      const i0 = Math.max(0, Math.floor(Math.min(a, b)));
+      const i1 = Math.max(i0 + 1, Math.floor(Math.max(a, b)));
       let m = 0;
       for (let i = i0; i < i1 && i < peaks.length; i++) if (peaks[i] > m) m = peaks[i];
       const h = Math.max(dpr * 0.5, waveHeight(m * gain) * (H - 2));
       g.fillRect(x, anchor === 'bottom' ? H - h : mid - h / 2, 1, h);
     }
-  }, [peaks, from, to, cw, height, gain, color, anchor]);
+  }, [peaks, clip, from, to, cw, height, gain, color, anchor]);
   return <canvas ref={ref} className="wave" style={{ height, bottom }} aria-hidden />;
 }

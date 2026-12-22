@@ -11,6 +11,12 @@ import {
   clampToSource,
   clipEnd,
   clipSpeed,
+  isFrozen,
+  isReversed,
+  hasRamp,
+  insertFreezeFrame,
+  setSpeedRamp,
+  toggleReverse,
   setClipSpeed,
   clipsAt,
   makeRange,
@@ -72,6 +78,7 @@ export default function App() {
   const [selected, setSelected] = useState<string | null>(null);
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [shuttleRate, setShuttleRate] = useState(1);
   const [zoomI, setZoomI] = useState(ZOOMS.indexOf(BASE_ZOOM));
   const [snapOn, setSnapOn] = useState(true);
   const [dialog, setDialog] = useState<'audio' | 'export' | 'settings' | null>(null);
@@ -122,7 +129,7 @@ export default function App() {
   useEffect(() => {
     const e = new PreviewEngine(canvasRef.current!);
     e.onTime = (t) => setPlayhead(t);
-    e.onEnded = () => setPlaying(false);
+    e.onEnded = () => { setPlaying(false); setShuttleRate(1); };
     engine.current = e;
     return () => e.destroy();
   }, []);
@@ -138,17 +145,41 @@ export default function App() {
     },
     [length],
   );
+  const pause = useCallback(() => {
+    const e = engine.current;
+    if (e?.isPlaying || e?.isStarting) setPlayhead(e.pause());
+    setPlaying(false);
+    setShuttleRate(1);
+  }, []);
   const togglePlay = useCallback(async () => {
     const e = engine.current;
     if (!e) return;
-    if (e.isPlaying || e.isStarting) {
-      setPlayhead(e.pause());
-      setPlaying(false);
-    } else {
+    if (e.isPlaying || e.isStarting) pause();
+    else {
       setPlaying(true);
+      setShuttleRate(1);
       await e.play(playhead);
-      if (!e.isPlaying) setPlaying(false);
+      if (!e.isPlaying && !e.isStarting) setPlaying(false);
     }
+  }, [playhead, pause]);
+  const stepFrame = useCallback((direction: -1 | 1, wholeSecond: boolean) => {
+    const now = engine.current?.isPlaying ? engine.current.currentTime() : playhead;
+    pause();
+    const fps = projectSettings.fps;
+    const t = wholeSecond ? now + direction : (direction < 0 ? Math.ceil(now * fps - 1e-7) - 1 : Math.floor(now * fps + 1e-7) + 1) / fps;
+    seek(t);
+  }, [playhead, pause, seek, projectSettings.fps]);
+  const shuttle = useCallback(async (direction: -1 | 1) => {
+    const e = engine.current;
+    if (!e) return;
+    const active = e.isPlaying || e.isStarting;
+    const previous = active ? e.playbackSpeed : 0;
+    const rate = direction * (Math.sign(previous) === direction ? Math.min(4, Math.abs(previous) * 2) : 1);
+    const from = active ? e.pause() : playhead;
+    setPlaying(true);
+    setShuttleRate(rate);
+    await e.play(from, rate);
+    if (!e.isPlaying && !e.isStarting) setPlaying(false);
   }, [playhead]);
 
   // ---- persistence ----
@@ -371,6 +402,14 @@ export default function App() {
         if (tgt.closest('button') && !tgt.closest('[data-clip-id]')) return;
         e.preventDefault();
         togglePlay();
+      } else if (!mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        stepFrame(e.key === 'ArrowLeft' ? -1 : 1, e.shiftKey);
+      } else if (!mod && ['j', 'k', 'l'].includes(k)) {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (k === 'k') pause();
+        else void shuttle(k === 'j' ? -1 : 1);
       } else if (!mod && k === 's') {
         split();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -415,7 +454,7 @@ export default function App() {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('paste', onPaste);
     };
-  }, [dialog, copy, paste, split, remove, selected, cut, addTextAt, setIn, setOut, seek, length, togglePlay, importFiles, toast]);
+  }, [dialog, copy, paste, split, remove, selected, cut, addTextAt, setIn, setOut, seek, length, togglePlay, importFiles, toast, pause, shuttle, stepFrame]);
 
   // drop files anywhere on the page
   useEffect(() => {
@@ -554,9 +593,10 @@ export default function App() {
             <button className="btn icon" onClick={() => seek(playhead - 1)} aria-label="Back 1 second">
               <IBack />
             </button>
-            <button className="playbtn" onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'} title="Play / pause (Space)">
+            <button className="playbtn" onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'} title="Play / pause (Space); J/K/L shuttle">
               {playing ? <IPause size={18} /> : <IPlay size={18} />}
             </button>
+            {playing && shuttleRate !== 1 && <span className="tc" aria-label="Shuttle rate">{shuttleRate < 0 ? '−' : ''}{Math.abs(shuttleRate)}×</span>}
             <button className="btn icon" onClick={() => seek(playhead + 1)} aria-label="Forward 1 second">
               <IFwd />
             </button>
@@ -571,9 +611,17 @@ export default function App() {
           clip={selClip}
           track={selClip ? getTrack(doc, selClip.track) : undefined}
           media={selClip ? (mediaMap.get(selClip.mediaId) ?? null) : null}
-          onTrimIn={(d) => selClip && commit(trimStart(doc, selClip.id, selClip.start + d / clipSpeed(selClip)))}
-          onTrimOut={(d) => selClip && commit(trimEnd(doc, selClip.id, clipEnd(selClip) + d / clipSpeed(selClip), mediaMap.get(selClip.mediaId)?.duration ?? selClip.out))}
+          onTrimIn={(d) => selClip && commit(trimStart(doc, selClip.id, selClip.start + d / (hasRamp(selClip) || isReversed(selClip) || isFrozen(selClip) ? 1 : clipSpeed(selClip)), mediaMap.get(selClip.mediaId)?.duration))}
+          onTrimOut={(d) => selClip && commit(trimEnd(doc, selClip.id, clipEnd(selClip) + d / (hasRamp(selClip) || isReversed(selClip) || isFrozen(selClip) ? 1 : clipSpeed(selClip)), mediaMap.get(selClip.mediaId)?.duration ?? selClip.out))}
           onSpeed={(rate) => selClip && commit(setClipSpeed(doc, selClip.id, rate))}
+          onRamp={(from, to) => selClip && commit(setSpeedRamp(doc, selClip.id, from, to))}
+          onReverse={() => selClip && commit(toggleReverse(doc, selClip.id))}
+          freezeAllowed={!!selClip && playhead >= selClip.start && playhead < clipEnd(selClip)}
+          onFreeze={() => {
+            if (!selClip) return;
+            const result = insertFreezeFrame(doc, selClip.id, playhead);
+            if (result.id) { commit(result.doc); setSelected(result.id); }
+          }}
           onVolume={(db, done) => {
             if (!selClip || isLocked(doc, selClip.track)) return;
             const base = volBase.current ?? doc;

@@ -1,5 +1,7 @@
 import type { Clip, Doc, MediaItem, Range, TextStyle, Track, TrackId, TrackKind } from '../types';
 import { DEFAULT_TEXT, mediaTrackKind } from '../types';
+import { clampRate, clipSpeed, clipLen, clipEnd, clipSourceTime, clipTimelineTime, isFrozen, isReversed, hasRamp, sliceClip } from './retiming';
+export { MIN_SPEED, MAX_SPEED, clipSpeed, clipLen, clipEnd, clipSourceTime, clipTimelineTime, clipRateAt, clipFrameTime, isFrozen, isReversed, hasRamp, sliceClip } from './retiming';
 
 export const MIN_CLIP = 0.1;
 export const MIN_TIMELINE = 10;
@@ -72,15 +74,6 @@ export function neededMediaIds(clips: Clip[], tracks: readonly Track[], media: M
     ...audibleClips(clips, tracks).filter((c) => withAudio.has(c.mediaId)).map((c) => c.mediaId),
   ]);
 }
-
-export const MIN_SPEED = 0.25;
-export const MAX_SPEED = 4;
-export const clipSpeed = (c: Clip) => !c.text && !c.still && typeof c.speed === 'number' && Number.isFinite(c.speed)
-  ? Math.min(MAX_SPEED, Math.max(MIN_SPEED, c.speed)) : 1;
-/** Map an absolute timeline time to relative source seconds (before adding the file timestamp origin). */
-export const clipSourceTime = (c: Clip, t: number) => c.in + (t - c.start) * clipSpeed(c);
-export const clipLen = (c: Clip) => (c.out - c.in) / clipSpeed(c);
-export const clipEnd = (c: Clip) => c.start + clipLen(c);
 
 export function contentEnd(clips: Clip[]): number {
   let e = 0;
@@ -211,40 +204,36 @@ function neighbours(doc: Doc, c: Clip) {
 }
 
 /** Moves the clip's left edge to `newStart` (trims or extends the start, end stays put). */
-export function trimStart(doc: Doc, id: string, newStart: number): Doc {
+export function trimStart(doc: Doc, id: string, newStart: number, mediaDuration?: number): Doc {
   const c = doc.clips.find((x) => x.id === id);
   if (!c || isLocked(doc, c.track)) return doc;
   const { prevEnd } = neighbours(doc, c);
-  const rate = clipSpeed(c);
-  const lo = Math.max(prevEnd, c.still ? 0 : c.start - c.in / rate, 0);
+  const sourceStart = c.still || isFrozen(c) ? 0 : hasRamp(c) ? c.start : clipTimelineTime(c, isReversed(c) ? (mediaDuration ?? c.out) : 0);
+  const lo = Math.max(prevEnd, sourceStart, 0);
   const hi = clipEnd(c) - Math.min(MIN_CLIP, clipLen(c));
-  const s = Math.min(Math.max(newStart, lo), hi);
-  const delta = s - c.start;
-  if (Math.abs(delta) < 1e-9) return doc;
-  // A still's virtual time has no source boundary; rebase it if extending beyond zero.
-  if (c.still && c.in + delta < 0) return replace(doc, { ...c, start: s, in: 0, out: clipEnd(c) - s });
-  return replace(doc, { ...c, start: s, in: Math.max(0, c.in + delta * rate) });
+  const start = Math.min(Math.max(newStart, lo), hi);
+  if (Math.abs(start - c.start) < 1e-9) return doc;
+  return replace(doc, sliceClip(c, start, clipEnd(c)));
 }
 
-/** Moves the clip's right edge to `newEnd` (trims or extends the end). */
+/** Moves the clip's right edge (trims or extends the end). */
 export function trimEnd(doc: Doc, id: string, newEnd: number, mediaDuration: number): Doc {
   const c = doc.clips.find((x) => x.id === id);
   if (!c || isLocked(doc, c.track)) return doc;
   const { nextStart } = neighbours(doc, c);
   const lo = c.start + Math.min(MIN_CLIP, clipLen(c));
-  const hi = Math.min(nextStart, c.still ? Infinity : c.start + (mediaDuration - c.in) / clipSpeed(c));
-  const e = Math.min(Math.max(newEnd, lo), hi);
-  const out = c.still ? clipSourceTime(c, e) : Math.min(mediaDuration, clipSourceTime(c, e));
-  if (Math.abs(out - c.out) < 1e-9) return doc;
-  return replace(doc, { ...c, out });
+  const sourceEnd = c.still || isFrozen(c) ? Infinity : hasRamp(c) ? clipEnd(c) : clipTimelineTime(c, isReversed(c) ? 0 : mediaDuration);
+  const hi = Math.min(nextStart, sourceEnd);
+  const end = Math.min(Math.max(newEnd, lo), hi);
+  if (Math.abs(end - clipEnd(c)) < 1e-9) return doc;
+  return replace(doc, sliceClip(c, c.start, end));
 }
 
 export function splitClip(doc: Doc, id: string, t: number): { doc: Doc; rightId: string | null } {
   const c = doc.clips.find((x) => x.id === id);
   if (!c || isLocked(doc, c.track) || t < c.start + MIN_CLIP - 1e-9 || t > clipEnd(c) - MIN_CLIP + 1e-9) return { doc, rightId: null };
-  const cut = clipSourceTime(c, t);
-  const left: Clip = { ...c, out: cut };
-  const right: Clip = { ...c, id: uid('c'), start: t, in: cut };
+  const left = sliceClip(c, c.start, t);
+  const right = { ...sliceClip(c, t, clipEnd(c)), id: uid('c') };
   const clips = doc.clips.flatMap((x) => (x.id === id ? [left, right] : [x]));
   return { doc: { ...doc, clips }, rightId: right.id };
 }
@@ -253,10 +242,18 @@ export function splitClip(doc: Doc, id: string, t: number): { doc: Doc; rightId:
 export function clampToSource(doc: Doc, mediaId: string, duration: number): Doc {
   let changed = false;
   const clips = doc.clips.flatMap((c) => {
-    if (c.mediaId !== mediaId || c.still || c.out <= duration + 1e-6) return [c];
+    if (c.mediaId !== mediaId || c.still) return [c];
+    if (isFrozen(c)) {
+      if (c.freezeFrame! < duration) return [c];
+      changed = true;
+      return duration > 0 ? [{ ...c, freezeFrame: Math.max(0, duration - 1e-6) }] : [];
+    }
+    if (c.out <= duration + 1e-6) return [c];
     changed = true;
     if (c.in >= duration - Math.min(MIN_CLIP, clipLen(c)) * clipSpeed(c)) return [];
-    return [{ ...c, out: duration }];
+    const boundary = clipTimelineTime(c, duration);
+    const trimmed = isReversed(c) ? { ...sliceClip(c, boundary, clipEnd(c)), start: c.start } : sliceClip(c, c.start, boundary);
+    return [trimmed];
   });
   return changed ? { ...doc, clips } : doc;
 }
@@ -270,12 +267,51 @@ export function removeClip(doc: Doc, id: string): Doc {
  * Slowing down only pushes later clips forward where required to prevent same-track overlaps.
  * Speeding up leaves the gap, just like trimming.
  */
+const canRetime = (doc: Doc, c: Clip | undefined): c is Clip => !!c && !c.text && !c.still && !isFrozen(c) && !isLocked(doc, c.track);
 export function setClipSpeed(doc: Doc, id: string, requested: number): Doc {
   const c = doc.clips.find((x) => x.id === id);
-  if (!c || c.text || c.still || isLocked(doc, c.track) || !Number.isFinite(requested)) return doc;
-  const speed = Math.round(Math.min(MAX_SPEED, Math.max(MIN_SPEED, requested)) * 100) / 100;
-  if (Math.abs(speed - clipSpeed(c)) < 1e-9) return doc;
-  const edited: Clip = { ...c, speed };
+  if (!canRetime(doc, c) || !Number.isFinite(requested)) return doc;
+  const speed = Math.round(clampRate(requested) * 100) / 100;
+  if (!hasRamp(c) && Math.abs(speed - clipSpeed(c)) < 1e-9) return doc;
+  return replaceRetimed(doc, c, { ...c, speed, speedRamp: undefined });
+}
+
+export function setSpeedRamp(doc: Doc, id: string, start: number, end: number): Doc {
+  const c = doc.clips.find((x) => x.id === id);
+  if (!canRetime(doc, c) || !Number.isFinite(start) || !Number.isFinite(end)) return doc;
+  start = Math.round(clampRate(start) * 100) / 100;
+  end = Math.round(clampRate(end) * 100) / 100;
+  if (start === end) return setClipSpeed(doc, id, start);
+  if (c.speedRamp?.start === start && c.speedRamp?.end === end) return doc;
+  return replaceRetimed(doc, c, { ...c, speed: undefined, speedRamp: { start, end } });
+}
+
+export function toggleReverse(doc: Doc, id: string): Doc {
+  const c = doc.clips.find((x) => x.id === id);
+  return canRetime(doc, c) ? replace(doc, { ...c, reverse: !isReversed(c) }) : doc;
+}
+
+/** Insert a silent held frame at the playhead and push later clips on the same track right. */
+export function insertFreezeFrame(doc: Doc, id: string, t: number, duration = 2): { doc: Doc; id: string | null } {
+  const c = doc.clips.find((x) => x.id === id);
+  if (!canRetime(doc, c) || getTrack(doc, c.track)?.kind !== 'video' || t < c.start || t >= clipEnd(c) || !Number.isFinite(duration) || duration < MIN_CLIP) return { doc, id: null };
+  const frame = Math.min(c.out - 1e-6, Math.max(c.in, clipSourceTime(c, t)));
+  const still: Clip = { ...c, id: uid('c'), start: t, in: 0, out: duration, speed: undefined, speedRamp: undefined, reverse: false, freezeFrame: frame, muted: true };
+  const clips = doc.clips.flatMap((item): Clip[] => {
+    if (item.id === c.id) {
+      const result: Clip[] = [];
+      if (t > c.start + 1e-9) result.push(sliceClip(c, c.start, t));
+      result.push(still);
+      result.push({ ...sliceClip(c, t, clipEnd(c)), id: t > c.start + 1e-9 ? uid('c') : c.id, start: t + duration });
+      return result;
+    }
+    return item.track === c.track && item.start >= clipEnd(c) - 1e-9 ? [{ ...item, start: item.start + duration }] : [item];
+  });
+  return { doc: normalize({ ...doc, clips }), id: still.id };
+}
+
+function replaceRetimed(doc: Doc, c: Clip, edited: Clip): Doc {
+  const id = c.id;
   const changed = new Map<string, Clip>([[id, edited]]);
   let end = clipEnd(edited);
   for (const next of trackClips(doc.clips, c.track, id)) {
@@ -379,8 +415,8 @@ export function removeRange(doc: Doc, tracks: TrackId[], a: number, b: number): 
     if (isLocked(doc, c.track) || !tracks.includes(c.track) || e <= lo + 1e-9 || s >= hi - 1e-9) return [c];
     changed = true;
     const out: Clip[] = [];
-    if (lo - s >= CRUMB) out.push({ ...c, out: clipSourceTime(c, lo) });
-    if (e - hi >= CRUMB) out.push({ ...c, id: out.length ? uid('c') : c.id, start: hi, in: clipSourceTime(c, hi) });
+    if (lo - s >= CRUMB) out.push(sliceClip(c, s, lo));
+    if (e - hi >= CRUMB) out.push({ ...sliceClip(c, hi, e), id: out.length ? uid('c') : c.id });
     return out;
   });
   return changed ? { ...doc, clips } : doc;

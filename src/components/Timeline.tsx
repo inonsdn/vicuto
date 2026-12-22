@@ -7,6 +7,7 @@ import { dbToFrac, dbToGain, fmtDb, fmtPrecise, fmtShort, fracToDb } from '../li
 import { dragState } from './dragState';
 import { IMagnet, IRange, ISelect, ISplit, ITrash } from './Icons';
 import { Waveform } from './Waveform';
+import { hasRamp, isFrozen, isReversed } from '../lib/retiming';
 
 const HEAD = 178;
 const TRACK_H: Record<'video' | 'audio' | 'text', number> = { video: 100, audio: 64, text: 44 };
@@ -240,7 +241,7 @@ export function Timeline(p: Props) {
     } else if (d.mode === 'l') {
       let s = c.start + dx / pps;
       if (snapOn) s = snap(s, points(c.id), thr);
-      next = trimStart(d.base, c.id, s);
+      next = trimStart(d.base, c.id, s, media.get(c.mediaId)?.duration);
     } else {
       let en = clipEnd(c) + dx / pps;
       if (snapOn) en = snap(en, points(c.id), thr);
@@ -474,13 +475,6 @@ export function Timeline(p: Props) {
               aria-valuenow={Math.round(playhead * 10) / 10}
               aria-valuetext={fmtPrecise(playhead)}
               tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  p.onSeek(Math.max(0, Math.min(length, playhead + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 5 : 1))));
-                }
-              }}
               data-testid="ruler"
             >
               {ticks.map(({ t, label }) => (
@@ -689,8 +683,9 @@ function MediaClipView({ clip: c, kind, media: m, pps, selected, dragging, onDow
   const h = video ? 87 : 51;
   const rt = m ? mediaStore.get(m.id) : undefined;
   const gain = c.muted ? 0 : dbToGain(c.volumeDb);
-  const linked = video && !!m?.hasAudio;
+  const linked = video && !!m?.hasAudio && !isFrozen(c);
   const name = m?.name ?? 'Missing file';
+  const retimed = isFrozen(c) ? ' · Freeze' : (isReversed(c) ? ' · Reverse' : '') + (hasRamp(c) ? ' · Ramp' : '');
   const missing = !m?.available;
   const vol = (bandH: number) => (
     <span
@@ -715,7 +710,7 @@ function MediaClipView({ clip: c, kind, media: m, pps, selected, dragging, onDow
         boxShadow: selected ? '0 0 0 2px #fff' : 'inset 0 0 0 1px rgba(0,0,0,0.3)',
         zIndex: selected ? 2 : 1,
       }}
-      aria-label={`${name}, ${fmtPrecise(c.start)} to ${fmtPrecise(clipEnd(c))}${missing ? ', file missing' : ''}`}
+      aria-label={`${name}, ${fmtPrecise(c.start)} to ${fmtPrecise(clipEnd(c))}${retimed}${missing ? ', file missing' : ''}`}
       aria-pressed={selected}
       onPointerDown={(e) => onDown(e, c)}
       onKeyDown={(e) => {
@@ -727,18 +722,18 @@ function MediaClipView({ clip: c, kind, media: m, pps, selected, dragging, onDow
       {video && rt?.thumb && <span className="film" style={{ backgroundImage: `url(${rt.thumb})`, bottom: linked ? 36 : 0 }} aria-hidden />}
       {!video && (
         <span className="aband" data-band>
-          <Waveform peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={30} gain={gain} color="rgba(27,20,5,0.45)" bottom={0} />
+          <Waveform clip={c} peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={30} gain={gain} color="rgba(27,20,5,0.45)" bottom={0} />
           {vol(30)}
         </span>
       )}
       {linked && (
         <span className="band" style={{ background: c.muted ? '#6B5A33' : 'var(--audio)' }} data-testid="clip-audio" data-band>
-          <Waveform peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={34} gain={gain} color="rgba(27,20,5,0.45)" bottom={0} />
+          <Waveform clip={c} peaks={rt?.peaks} from={c.in} to={c.out} width={width} height={34} gain={gain} color="rgba(27,20,5,0.45)" bottom={0} />
           <span className="vol tc">Audio · {fmtDb(c.volumeDb, c.muted)}</span>
           {vol(36)}
         </span>
       )}
-      <span className="name">{name}</span>
+      <span className="name">{name}{retimed}</span>
       {!linked && <span className="dur tc">{fmtPrecise(clipLen(c))}</span>}
       <span className="handle l" data-handle="l" aria-hidden />
       <span className="handle r" data-handle="r" aria-hidden />
