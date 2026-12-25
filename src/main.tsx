@@ -24,7 +24,7 @@ import '@fontsource/playfair-display/700-italic.css'
 import '@fontsource/pacifico/400.css'
 import '@fontsource/permanent-marker/400.css'
 import './styles.css'
-import App from './App.tsx'
+import App from './ProjectApp.tsx'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

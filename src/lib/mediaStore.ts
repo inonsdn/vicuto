@@ -41,6 +41,11 @@ export const mediaStore = {
     store.delete(id);
     this.bump();
   },
+  clear() {
+    for (const item of store.values()) { URL.revokeObjectURL(item.url); item.image?.close(); }
+    store.clear();
+    this.bump();
+  },
   bump() {
     version++;
     listeners.forEach((l) => l());

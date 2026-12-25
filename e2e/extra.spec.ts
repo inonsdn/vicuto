@@ -567,7 +567,8 @@ test('dynamic video tracks reorder and hide in preview/export; lock and audio st
   await expect(page.getByRole('button', { name: 'Remove Overlay', exact: true })).toBeDisabled();
 
   await expect.poll(() => page.evaluate(() => {
-    const p = JSON.parse(localStorage.getItem('cutline.project.v3') ?? '{}');
+    const l = JSON.parse(localStorage.getItem('cutline.projects.v1') ?? '{}');
+    const p = l.projects?.find((x: { id: string }) => x.id === l.activeId) ?? {};
     return p.doc?.tracks?.some((t: { name: string; locked: boolean }) => t.name === 'Overlay' && t.locked);
   })).toBe(true);
   await page.reload();
@@ -583,8 +584,9 @@ test('dynamic video tracks reorder and hide in preview/export; lock and audio st
 });
 
 test('a v1 saved project loads its six original tracks and migrates storage', async ({ page }) => {
-  await expect.poll(() => page.evaluate(() => !!localStorage.getItem('cutline.project.v3'))).toBe(true);
+  await expect.poll(() => page.evaluate(() => !!localStorage.getItem('cutline.projects.v1'))).toBe(true);
   await page.evaluate(() => {
+    localStorage.removeItem('cutline.projects.v1');
     localStorage.removeItem('cutline.project.v3');
     localStorage.removeItem('cutline.project.v2');
     localStorage.setItem('cutline.project.v1', JSON.stringify({
@@ -598,7 +600,8 @@ test('a v1 saved project loads its six original tracks and migrates storage', as
   await expect(page.getByTestId('tl-length')).toHaveText('1:20');
   for (const id of ['T2', 'T1', 'V2', 'V1', 'A1', 'A2']) await expect(lane(page, id)).toHaveCount(1);
   await expect.poll(() => page.evaluate(() => {
-    const p = JSON.parse(localStorage.getItem('cutline.project.v3') ?? '{}');
+    const l = JSON.parse(localStorage.getItem('cutline.projects.v1') ?? '{}');
+    const p = l.projects?.find((x: { id: string }) => x.id === l.activeId) ?? {};
     return p.doc?.tracks?.length;
   })).toBe(6);
   await page.getByRole('button', { name: 'Remove Video 2', exact: true }).click();

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import type { Clip, Doc, MediaItem, TrackId, TrackKind } from './types';
-import { initialTracks } from './types';
 import { historyReducer } from './state/history';
 import {
   addClip,
@@ -8,7 +7,6 @@ import {
   getTrack,
   isLocked,
   visualClips,
-  clampToSource,
   clipEnd,
   clipSpeed,
   clipsAt,
@@ -26,7 +24,9 @@ import { bladeAt, closeGap, deleteSelection, dropMedia, editRange, expandSelecti
 import { ensureAudio, guessKind, probeFile } from './lib/media';
 import { mediaStore } from './lib/mediaStore';
 import { importAudioFromUrl } from './lib/urlAudio';
-import { loadProject, saveProject } from './lib/storage';
+import type { Saved } from './lib/storage';
+import type { ProjectRecord, ProjectLibrary, LibraryChange } from './lib/projects';
+import { ProjectsDialog } from './components/ProjectsDialog';
 import { fileStore } from './lib/fileStore';
 import { fmtTC } from './lib/time';
 import { clipVolumeDbAt, removeVolumeKey, setAudioFade, setClipVolumeAt, setVolumeKey, volumeKeyAt } from './lib/audioEnvelope';
@@ -39,14 +39,13 @@ import { Timeline } from './components/Timeline';
 import { AudioUrlDialog } from './components/AudioUrlDialog';
 import { ExportDialog } from './components/ExportDialog';
 import { ProjectSettingsDialog } from './components/ProjectSettingsDialog';
-import { DEFAULT_PROJECT_SETTINGS, previewSize, settingsOf } from './lib/projectSettings';
+import { previewSize, settingsOf } from './lib/projectSettings';
 import { IBack, IDownload, IFwd, ILogo, IPause, IPlay, IRedo, IToStart, IUndo, IWarn } from './components/Icons';
 
 /** Zoom levels in percent; 100 % = 14 px per second. */
 const ZOOM_PCT = [1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600];
 const BASE_ZOOM = 14;
 const ZOOMS = ZOOM_PCT.map((p) => (p / 100) * BASE_ZOOM);
-const EMPTY: Doc = { tracks: initialTracks(), clips: [], length: 60, range: null, settings: { ...DEFAULT_PROJECT_SETTINGS } };
 
 interface Toast {
   id: number;
@@ -54,11 +53,15 @@ interface Toast {
   error?: boolean;
 }
 
-const saved = loadProject();
-let restoreStarted = false;
+interface Props {
+  project: ProjectRecord;
+  library: ProjectLibrary;
+  onSave: (id: string, record: Saved) => boolean;
+  onLibraryChange: (change: LibraryChange) => boolean;
+}
 
-export default function App() {
-  const [hist, dispatch] = useReducer(historyReducer, { doc: saved?.doc ?? EMPTY, past: [], future: [] });
+export default function App({ project: saved, library, onSave, onLibraryChange }: Props) {
+  const [hist, dispatch] = useReducer(historyReducer, { doc: saved.doc, past: [], future: [] });
   const doc = hist.doc;
   const projectSettings = useMemo(() => settingsOf(doc.settings), [doc.settings]);
   const { w: previewW, h: previewH } = previewSize(projectSettings);
@@ -73,7 +76,7 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [zoomI, setZoomI] = useState(ZOOMS.indexOf(BASE_ZOOM));
   const [snapOn, setSnapOn] = useState(true);
-  const [dialog, setDialog] = useState<'audio' | 'export' | 'settings' | null>(null);
+  const [dialog, setDialog] = useState<'audio' | 'export' | 'settings' | 'projects' | null>(null);
   const [busy, setBusy] = useState(saved?.media.length ?? 0); // files being restored count as busy
   const [highlight, setHighlight] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -152,56 +155,66 @@ export default function App() {
 
   // ---- persistence ----
   useEffect(() => {
-    const id = setTimeout(() => setSaveOk(saveProject({ name, doc, media })), 400);
-    return () => clearTimeout(id);
-  }, [name, doc, media]);
+    const save = () => setSaveOk(onSave(saved.id, { name, doc, media }));
+    const id = setTimeout(save, 400);
+    window.addEventListener('pagehide', save);
+    return () => {
+      clearTimeout(id);
+      window.removeEventListener('pagehide', save);
+    };
+  }, [name, doc, media, saved.id, onSave]);
 
   /** Keeps a file in browser storage so it is still there after a reload. */
   const keepFile = useCallback(
-    (item: MediaItem, file: File) => {
-      fileStore.save(item.id, file).catch(() =>
-        toast(`Not enough browser storage to keep ${item.name} after a reload. Free some space or use smaller files.`, true),
-      );
+    async (item: MediaItem, file: File) => {
+      try {
+        await fileStore.save(item.id, file);
+      } catch {
+        toast(`Not enough browser storage to keep ${item.name} after a reload. Free some space or use smaller files.`, true);
+      }
     },
     [toast],
   );
 
-  const redownload = (m: MediaItem) =>
-      importAudioFromUrl(m.sourceUrl!, () => {})
-        .then((file) => probeFile(file, { id: m.id, sourceUrl: m.sourceUrl, meta: m.meta }))
-        .then(({ item }) => {
-          const it = { ...item, name: m.name };
-          setMedia((ms) => ms.map((x) => (x.id === m.id ? it : x)));
-          ensureAudio(it);
-          keepFile(it, mediaStore.get(it.id)!.file);
-        })
-        .catch(() => {
-          setMedia((ms) => ms.map((x) => (x.id === m.id ? { ...x, sourceUrl: undefined } : x)));
-          toast(`Could not download ${m.name} again. Use Find file to pick it.`, true);
-        });
-
-  // after a reload: load files back from browser storage; fetch URL audio again if it isn't stored
+  // Rehydrate only this project; the project library owns durable media GC.
   useEffect(() => {
-    if (restoreStarted) return;
-    restoreStarted = true;
-    const list = saved?.media ?? [];
-    fileStore.prune(new Set(list.map((m) => m.id)));
-    if (!list.length) return;
+    let cancelled = false;
     const restore = async (m: MediaItem) => {
       try {
         const f = await fileStore.load(m.id, m.name, m.mime ?? '');
+        if (cancelled) return;
         if (f) {
           const { item } = await probeFile(f, { id: m.id, sourceUrl: m.sourceUrl, meta: m.meta });
+          if (cancelled) return;
           setMedia((ms) => ms.map((x) => (x.id === m.id ? item : x)));
           ensureAudio(item);
           return;
         }
       } catch {
-        /* fall through */
+        // If local storage failed, try the original audio URL.
       }
-      if (m.sourceUrl) await redownload(m);
+      if (cancelled || !m.sourceUrl) return;
+      try {
+        const f = await importAudioFromUrl(m.sourceUrl, () => {});
+        if (cancelled) return;
+        const { item } = await probeFile(f, { id: m.id, sourceUrl: m.sourceUrl, meta: m.meta });
+        if (cancelled) return;
+        const it = { ...item, name: m.name };
+        await keepFile(it, f);
+        if (cancelled) return;
+        setMedia((ms) => ms.map((x) => (x.id === m.id ? it : x)));
+        ensureAudio(it);
+      } catch {
+        if (cancelled) return;
+        setMedia((ms) => ms.map((x) => (x.id === m.id ? { ...x, sourceUrl: undefined } : x)));
+        toast(`Could not download ${m.name} again. Use Find file to pick it.`, true);
+      }
     };
-    Promise.all(list.map((m) => restore(m).finally(() => setBusy((b) => b - 1))));
+    void Promise.all(saved.media.map((m) => restore(m).finally(() => {
+      if (!cancelled) setBusy((b) => b - 1);
+    })));
+    return () => { cancelled = true; };
+    // Restoration runs once per keyed project mount, not on autosave.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -218,10 +231,14 @@ export default function App() {
         try {
           // a file that matches a missing item (same name and size) relinks it
           const missing = media.find((m) => !m.available && m.name === f.name && m.size === f.size && m.kind === guessKind(f));
-          const { item } = await probeFile(f, missing ? { id: missing.id } : {});
-          keepFile(item, f);
-          if (missing) setMedia((ms) => ms.map((x) => (x.id === missing.id ? item : x)));
-          else setMedia((ms) => [...ms, item]);
+          const { item } = await probeFile(f);
+          await keepFile(item, f);
+          if (missing && missing.kind === item.kind) {
+            // A replacement is copy-on-write: other projects may use this source ID.
+            setMedia((ms) => ms.map((x) => (x.id === missing.id ? item : x)));
+            dispatch({ type: 'replace-source', from: missing.id, to: item.id, duration: item.kind === 'image' ? Infinity : item.duration });
+            if (clipboard.current?.clip.mediaId === missing.id) clipboard.current = null;
+          } else setMedia((ms) => [...ms, item]);
           added.push(item);
           setHighlight(item.id);
           ensureAudio(item);
@@ -238,26 +255,28 @@ export default function App() {
 
   const relink = useCallback(
     async (m: MediaItem, f: File) => {
+      setBusy((b) => b + 1);
       try {
         const kind = guessKind(f);
         if (kind && kind !== m.kind) {
-          toast(`${f.name} is ${kind}, but ${m.name} was a ${m.kind}.`, true);
+          toast(`${f.name} is ${kind === 'video' ? 'a video' : kind === 'image' ? 'an image' : 'audio'}, but ${m.name} was ${m.kind === 'video' ? 'a video' : m.kind === 'image' ? 'an image' : 'audio'}.`, true);
           return;
         }
-        const { item } = await probeFile(f, { id: m.id });
-        keepFile(item, f);
+        const { item } = await probeFile(f);
         if (Math.abs(item.duration - m.duration) > 0.5) toast(`${f.name} has a different length than ${m.name}. Clips were fitted to the new file.`);
+        await keepFile(item, f);
         setMedia((ms) => ms.map((x) => (x.id === m.id ? item : x)));
-        if (item.duration < m.duration) {
-          const fitted = clampToSource(doc, m.id, item.duration);
-          if (fitted !== doc) commit(fitted);
-        }
+        dispatch({ type: 'replace-source', from: m.id, to: item.id, duration: item.kind === 'image' ? Infinity : item.duration });
+        if (clipboard.current?.clip.mediaId === m.id) clipboard.current = null;
+        mediaStore.delete(m.id);
         ensureAudio(item);
       } catch (e) {
         toast((e as Error).message, true);
+      } finally {
+        setBusy((b) => b - 1);
       }
     },
-    [toast, doc, commit, keepFile],
+    [toast, keepFile],
   );
 
   const addToTimeline = useCallback(
@@ -430,7 +449,7 @@ export default function App() {
       setFileDrag(false);
       if (!hasFiles(e)) return;
       e.preventDefault();
-      importFiles([...(e.dataTransfer?.files ?? [])]);
+      if (!dialog) importFiles([...(e.dataTransfer?.files ?? [])]);
     };
     window.addEventListener('dragenter', enter);
     window.addEventListener('dragleave', leave);
@@ -442,7 +461,7 @@ export default function App() {
       window.removeEventListener('dragover', over);
       window.removeEventListener('drop', drop);
     };
-  }, [importFiles]);
+  }, [importFiles, dialog]);
 
   // ---- preview info ----
   const top = topVideoAt(doc, playhead);
@@ -459,6 +478,13 @@ export default function App() {
           <ILogo size={22} />
           Cutline
         </div>
+        <button className="btn" disabled={busy > 0} onClick={() => {
+          if (engine.current?.isPlaying) togglePlay();
+          const ok = onSave(saved.id, { name, doc, media });
+          setSaveOk(ok);
+          if (ok) setDialog('projects');
+          else toast('Could not save this project. Resolve browser storage issues before switching.', true);
+        }}>Projects</button>
         <input className="projname" value={name} onChange={(e) => setName(e.target.value)} aria-label="Project name" />
         {saveOk ? (
           <span className="pill" title="The timeline is saved in this browser. Video, audio and image files are not uploaded anywhere.">
@@ -515,7 +541,8 @@ export default function App() {
           onRemove={(m) => {
             setMedia((ms) => ms.filter((x) => x.id !== m.id));
             mediaStore.delete(m.id);
-            fileStore.remove(m.id);
+            dispatch({ type: 'discard-source', id: m.id });
+            if (clipboard.current?.clip.mediaId === m.id) clipboard.current = null;
           }}
         />
 
@@ -671,12 +698,15 @@ export default function App() {
         onZoom={(dir) => setZoomI((i) => Math.max(0, Math.min(ZOOMS.length - 1, i + dir)))}
       />
 
+      {dialog === 'projects' && (
+        <ProjectsDialog library={library} onChange={onLibraryChange} onRenameActive={setName} onClose={() => setDialog(null)} />
+      )}
       {dialog === 'audio' && (
         <AudioUrlDialog
           onClose={() => setDialog(null)}
           onImported={async (file, url) => {
             const { item } = await probeFile(file, { sourceUrl: url, meta: 'WAV · from URL' });
-            keepFile(item, file);
+            await keepFile(item, file);
             setMedia((ms) => [...ms, item]);
             setHighlight(item.id);
             ensureAudio(item);
