@@ -37,6 +37,7 @@ import { PreviewOverlay } from './components/PreviewOverlay';
 import { setKeyframeEase, toggleKeyframe, updateTextAt, updateTransformAt } from './lib/keyframes';
 import { Timeline } from './components/Timeline';
 import { AudioUrlDialog } from './components/AudioUrlDialog';
+import { DriveVideoDialog } from './components/DriveVideoDialog';
 import { ExportDialog } from './components/ExportDialog';
 import { ProjectSettingsDialog } from './components/ProjectSettingsDialog';
 import { previewSize, settingsOf } from './lib/projectSettings';
@@ -76,7 +77,7 @@ export default function App({ project: saved, library, onSave, onLibraryChange }
   const [playing, setPlaying] = useState(false);
   const [zoomI, setZoomI] = useState(ZOOMS.indexOf(BASE_ZOOM));
   const [snapOn, setSnapOn] = useState(true);
-  const [dialog, setDialog] = useState<'audio' | 'export' | 'settings' | 'projects' | null>(null);
+  const [dialog, setDialog] = useState<'audio' | 'drive' | 'export' | 'settings' | 'projects' | null>(null);
   const [busy, setBusy] = useState(saved?.media.length ?? 0); // files being restored count as busy
   const [highlight, setHighlight] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -537,6 +538,7 @@ export default function App({ project: saved, library, onSave, onLibraryChange }
           onFiles={importFiles}
           onAdd={(m) => addToTimeline(m)}
           onOpenUrl={() => setDialog('audio')}
+          onOpenDrive={() => setDialog('drive')}
           onRelink={relink}
           onRemove={(m) => {
             setMedia((ms) => ms.filter((x) => x.id !== m.id));
@@ -711,6 +713,37 @@ export default function App({ project: saved, library, onSave, onLibraryChange }
             setHighlight(item.id);
             ensureAudio(item);
             return item;
+          }}
+          onAddToTimeline={(m) => addToTimeline(m)}
+        />
+      )}
+      {dialog === 'drive' && (
+        <DriveVideoDialog
+          onClose={() => setDialog(null)}
+          onImported={async (file, signal) => {
+            setBusy((b) => b + 1);
+            let item: MediaItem | undefined;
+            try {
+              signal.throwIfAborted();
+              ({ item } = await probeFile(file));
+              if (item.kind !== 'video' || !item.width || !item.height) throw new Error('The downloaded file does not contain a readable video track.');
+              signal.throwIfAborted();
+              await keepFile(item, file);
+              signal.throwIfAborted();
+              const imported = item;
+              setMedia((ms) => [...ms, imported]);
+              setHighlight(imported.id);
+              ensureAudio(imported);
+              return imported;
+            } catch (err) {
+              if (item) {
+                mediaStore.delete(item.id);
+                await fileStore.remove(item.id);
+              }
+              throw err;
+            } finally {
+              setBusy((b) => b - 1);
+            }
           }}
           onAddToTimeline={(m) => addToTimeline(m)}
         />

@@ -16,11 +16,12 @@ interface Props {
   onFiles: (files: File[]) => unknown;
   onAdd: (m: MediaItem) => void;
   onOpenUrl: () => void;
+  onOpenDrive: () => void;
   onRelink: (m: MediaItem, f: File) => void;
   onRemove: (m: MediaItem) => void;
 }
 
-export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpenUrl, onRelink, onRemove }: Props) {
+export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpenUrl, onOpenDrive, onRelink, onRemove }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
   const [over, setOver] = useState(false);
   const relinkRef = useRef<HTMLInputElement>(null);
@@ -65,6 +66,10 @@ export function SourceBin({ media, usage, highlight, busy, onFiles, onAdd, onOpe
           <button className="btn lg" style={{ flex: '1 1 150px', fontWeight: 500 }} onClick={onOpenUrl}>
             <ILink />
             Import audio from URL
+          </button>
+          <button className="btn lg" style={{ flex: '1 1 150px', fontWeight: 500 }} onClick={onOpenDrive}>
+            <ILink />
+            Import video from Google Drive
           </button>
         </div>
         <span className="hint">Video, audio, PNG, JPG, WebP, GIF, or drop files here</span>
