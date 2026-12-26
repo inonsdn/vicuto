@@ -3,6 +3,15 @@ export interface DriveLink {
   id: string;
   resourceKey?: string;
 }
+export interface DriveTarget extends DriveLink {
+  kind: 'file' | 'folder';
+}
+export interface DriveFolderVideo extends DriveLink {
+  name: string;
+  mimeType: string;
+  size?: number;
+  canDownload: boolean;
+}
 export interface DriveProgress {
   loaded: number;
   total?: number;
@@ -28,27 +37,44 @@ const MIME_FOR_EXT: Record<string, string> = {
   avi:'video/x-msvideo',ogv:'video/ogg',mpeg:'video/mpeg',mpg:'video/mpeg','3gp':'video/3gpp',
 };
 
-/** Only real HTTPS Drive single-file share/download URLs are accepted. */
-export function parseDriveLink(raw: string): DriveLink {
+/** Only HTTPS single-file and folder links on Google's actual Drive hosts are accepted. */
+export function parseDriveTarget(raw: string): DriveTarget {
   let url: URL;
   try { url = new URL(raw.trim()); }
-  catch { throw new DriveImportError('Paste a Google Drive video sharing link.'); }
+  catch { throw new DriveImportError('Paste a Google Drive video or folder sharing link.'); }
   if (url.protocol !== 'https:' || url.username || url.password || url.port ||
     !['drive.google.com','drive.usercontent.google.com'].includes(url.hostname)) {
     throw new DriveImportError('Use an HTTPS link from drive.google.com.');
   }
-  if (/\/(folders|folderview)(\/|$)/i.test(url.pathname)) {
-    throw new DriveImportError('This is a folder link. Open a video in Drive and copy its individual sharing link.');
-  }
   let id: string | null = null;
+  let kind: DriveTarget['kind'] = 'file';
   if (url.hostname === 'drive.google.com') {
-    const match = /^\/file\/d\/([A-Za-z0-9_-]+)(?:\/(?:view|preview|edit))?\/?$/.exec(url.pathname);
-    id = match?.[1] ?? (/^\/(?:open|uc|download)\/?$/.test(url.pathname) ? url.searchParams.get('id') : null);
+    const folder = /^\/(?:drive\/(?:u\/\d+\/)?)?folders\/([A-Za-z0-9_-]+)\/?$/.exec(url.pathname);
+    if (folder || /^\/folderview\/?$/.test(url.pathname)) {
+      kind = 'folder';
+      id = folder?.[1] ?? url.searchParams.get('id');
+    } else {
+      const match = /^\/file\/d\/([A-Za-z0-9_-]+)(?:\/(?:view|preview|edit))?\/?$/.exec(url.pathname);
+      id = match?.[1] ?? (/^\/(?:open|uc|download)\/?$/.test(url.pathname) ? url.searchParams.get('id') : null);
+    }
   } else if (/^\/download\/?$/.test(url.pathname)) id = url.searchParams.get('id');
-  if (!id || !ID.test(id)) throw new DriveImportError('This is not a valid Google Drive single-file link.');
+  if (!id || !ID.test(id)) throw new DriveImportError('This is not a valid Google Drive video or folder link.');
   const resourceKey = url.searchParams.get('resourcekey') ?? url.searchParams.get('resourceKey') ?? undefined;
   if (resourceKey && !KEY.test(resourceKey)) throw new DriveImportError('The Drive link has an invalid resource key. Copy the sharing link again.');
+  return {kind, id, resourceKey};
+}
+
+/** Single-file compatibility helper. Folder downloads must explicitly select individual videos. */
+export function parseDriveLink(raw: string): DriveLink {
+  const {kind, id, resourceKey} = parseDriveTarget(raw);
+  if (kind === 'folder') throw new DriveImportError('This is a folder link. Choose the individual videos to import.');
   return {id, resourceKey};
+}
+
+export function driveFolderShareUrl(link: DriveLink): string {
+  const url = new URL(`https://drive.google.com/drive/folders/${link.id}`);
+  if (link.resourceKey) url.searchParams.set('resourcekey', link.resourceKey);
+  return url.href;
 }
 
 export function driveShareUrl(link: DriveLink): string {
@@ -110,6 +136,68 @@ async function checkedFetch(fetcher: typeof fetch, url: string, init: RequestIni
   if ([401,403,404].includes(response.status)) throw new DriveImportError('Drive refused access. Make sure the video is shared with Anyone with the link and that downloads are allowed. If using an API key, check its Drive API and website restrictions.');
   if (response.status === 429) throw new DriveImportError('Google Drive download quota or request limit was reached. Try again later.');
   throw new DriveImportError(`Google Drive returned HTTP ${response.status}. Try again or download the video manually.`);
+}
+
+/**
+ * Public Drive folders can be listed with a browser API key. Fetch only immediate children;
+ * nested folders and shortcuts are intentionally not followed. Preserve per-file resource keys
+ * so link-protected videos can be fetched without authorization cookies.
+ */
+export async function listDriveFolderVideos(raw: string, options: Pick<DriveImportOptions, 'apiKey' | 'signal' | 'fetcher'> = {}): Promise<DriveFolderVideo[]> {
+  const folder = parseDriveTarget(raw);
+  if (folder.kind !== 'folder') throw new DriveImportError('Paste a Google Drive folder link to list videos.');
+  const key = options.apiKey?.trim();
+  if (!key) throw new DriveImportError('A Google Drive API key is required to list videos in a shared folder.');
+  const {signal, fetcher = fetch} = options;
+  signal?.throwIfAborted();
+  const headers = new Headers();
+  if (folder.resourceKey) headers.set('X-Goog-Drive-Resource-Keys', `${folder.id}/${folder.resourceKey}`);
+  const init: RequestInit = {signal, mode: 'cors', credentials: 'omit', headers};
+  const found = new Map<string, DriveFolderVideo>();
+  const tokens = new Set<string>();
+  let token: string | undefined;
+  do {
+    signal?.throwIfAborted();
+    const url = new URL('https://www.googleapis.com/drive/v3/files');
+    url.searchParams.set('key', key);
+    url.searchParams.set('q', `'${folder.id}' in parents and trashed = false`);
+    url.searchParams.set('fields', 'nextPageToken,incompleteSearch,files(id,name,mimeType,size,resourceKey,capabilities(canDownload))');
+    url.searchParams.set('pageSize', '100');
+    url.searchParams.set('supportsAllDrives', 'true');
+    url.searchParams.set('includeItemsFromAllDrives', 'true');
+    if (token) url.searchParams.set('pageToken', token);
+    const response = await checkedFetch(fetcher, url.href, init);
+    let page: {files?: unknown; nextPageToken?: unknown; incompleteSearch?: unknown};
+    try { page = await response.json(); }
+    catch { signal?.throwIfAborted(); throw new DriveImportError('Google Drive did not return a valid folder listing. Check the link and API key.'); }
+    signal?.throwIfAborted();
+    if (!page || typeof page !== 'object' || Array.isArray(page) ||
+      (page.files !== undefined && !Array.isArray(page.files)) ||
+      (page.nextPageToken !== undefined && typeof page.nextPageToken !== 'string')) {
+      throw new DriveImportError('Google Drive did not return a valid folder listing.');
+    }
+    if (page.incompleteSearch === true) throw new DriveImportError('Google Drive returned an incomplete folder listing. Try again.');
+    for (const value of (Array.isArray(page.files) ? page.files : [])) {
+      if (!value || typeof value !== 'object') continue;
+      const file = value as {id?: unknown; name?: unknown; mimeType?: unknown; size?: unknown; resourceKey?: unknown; capabilities?: {canDownload?: unknown}};
+      if (typeof file.id !== 'string' || !ID.test(file.id) || found.has(file.id)) continue;
+      if (typeof file.name !== 'string' || typeof file.mimeType !== 'string') continue;
+      const name = safeName(file.name), mimeType = contentType(file.mimeType);
+      if (!name || !isVideo(name, mimeType)) continue;
+      const resourceKey = typeof file.resourceKey === 'string' && KEY.test(file.resourceKey) ? file.resourceKey : undefined;
+      found.set(file.id, {
+        id: file.id, name, mimeType, resourceKey,
+        size: sizeOf(typeof file.size === 'string' ? file.size : undefined),
+        canDownload: file.capabilities?.canDownload !== false,
+      });
+    }
+    token = typeof page.nextPageToken === 'string' && page.nextPageToken ? page.nextPageToken : undefined;
+    if (token) {
+      if (tokens.has(token) || tokens.size >= 1000) throw new DriveImportError('Google Drive returned an invalid folder page token. Try again.');
+      tokens.add(token);
+    }
+  } while (token);
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true}) || a.id.localeCompare(b.id));
 }
 
 async function sniffVideo(blob: Blob): Promise<string> {

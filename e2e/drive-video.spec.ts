@@ -54,17 +54,14 @@ test('imports a Drive video, edits, restores its original file and exports it', 
   expect(Number(probe.format.duration)).toBeCloseTo(2, 1);
 });
 
-test('rejects Drive folder links and shows the manual path when downloads are forbidden', async ({ page }) => {
+test('shows the manual path when single-video downloads are forbidden', async ({ page }) => {
   let requests = 0;
   await page.route(download, async (route) => {
     requests++;
     await route.fulfill({ status: 403, headers, body: 'forbidden' });
   });
-  await open(page, 'https://drive.google.com/drive/folders/fakeFolder123');
-  await expect(page.getByRole('alert')).toContainText('folder link');
-  expect(requests).toBe(0);
-  await page.getByLabel('Google Drive video link').fill(link);
-  await page.getByRole('button', { name: 'Import video', exact: true }).click();
+  await open(page);
+  await expect.poll(() => requests).toBe(1);
   await expect(page.getByRole('alert')).toContainText('Drive refused access');
   await expect(page.getByRole('link', { name: 'Open in Google Drive' })).toHaveAttribute('href', 'https://drive.google.com/file/d/fakeDriveVideo123/view?resourcekey=0-key');
   await expect(page.getByTestId('bin-item')).toHaveCount(0);

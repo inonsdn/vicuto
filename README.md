@@ -5,7 +5,7 @@ A video editor that runs entirely in the browser. No server and no database: med
 ## Features
 
 - **Source bin**: import video, audio and still image files (button, drag and drop, or paste files with Ctrl+V). Filter by All / Video / Audio / Image. Each file shows how many times it is used.
-- **Import video from Google Drive**: paste an individual shared video link to download the original file into the source bin. Imported videos work like local files, including timeline editing and MP4 export. See Google Drive setup below.
+- **Import video from Google Drive**: paste a shared video or folder link to download original videos into the source bin. Choose individual files from a folder before starting a sequential batch. Imported videos work like local files, including timeline editing and MP4 export. See Google Drive setup below.
 - **Import audio from URL**: paste a direct link to MP3, M4A, OGG, WAV or MP4. The audio is downloaded, decoded and converted to a **WAV file (44.1 kHz, 16‑bit stereo)** and added to the source bin. The site must allow downloads from other websites (CORS); otherwise download the file and import it.
 - **Timeline**: dynamic video, audio and text tracks. Use **+ Add track** to create tracks, edit a track name directly, and move tracks up or down. The top visible track is painted over the tracks below it in preview and export.
   - Track controls: **M** mutes sound, **S** solos sound (including sound linked to video), **H** hides video/text without muting its audio, **L** locks clip editing (move/trim/split/delete, effects and volume). Mute takes precedence over solo.
@@ -41,15 +41,16 @@ Space play/pause · Shift+scroll move the timeline sideways · Ctrl+scroll zoom 
 - Preview pitch is preserved for short changed-speed clips near the playhead when a bounded audio stretch is possible. Long, very short or far-future clips and exports use playback-rate resampling, which changes pitch. Audio and video still share the same timeline duration and source timestamps.
 - Export needs WebCodecs: a recent Chrome, Edge or Safari (Firefox support depends on version). Long or 4K exports are slow and use a lot of memory.
 
-### Google Drive video import
+### Google Drive video and folder import
 
-1. In Google Drive, share the video with **Anyone with the link** and allow downloads.
-2. In Cutline, select **Import video from Google Drive** and paste its sharing link.
-3. Import the video, then add it to the timeline. The original file is stored locally (subject to browser storage limits); no third-party proxy is involved.
+1. In Google Drive, share the video or folder with **Anyone with the link** and allow downloads.
+2. In Cutline, select **Import video from Google Drive** and paste the sharing link.
+3. For a single video, choose **Import video**. For a folder, choose **Choose videos**, review the file names and estimated total storage, select the videos you want, then choose **Import selected videos**.
+4. Imported originals are saved locally in browser storage and are ready to edit and export. Folder batches download one video at a time. Failed files can be retried without reimporting successful ones; cancellation keeps completed files. Free browser storage if a file cannot be saved.
 
-For reliable cross-origin downloads of public videos, enable the **Google Drive API** in a Google Cloud project and create a browser API key restricted to that API and the HTTP referrers of your Cutline deployment (and localhost for development). Set `VITE_GOOGLE_DRIVE_API_KEY` in your hosting environment before building, or enter the key in the import dialog for an individual import. A browser API key is public in the built client: do not use an unrestricted key or a service-account credential. Rebuild/redeploy after changing the environment variable.
+A Google Drive API key is required to list publicly shared folders ([Google's public folder listing documentation](https://developers.google.com/workspace/drive/api/guides/search-files#list-files-in-a-public-folder)) and recommended for cross-origin individual video imports. Enable the **Google Drive API** in a Google Cloud project and create a browser API key restricted to that API and the HTTP referrers of your Cutline deployment (and localhost for development). Set `VITE_GOOGLE_DRIVE_API_KEY` in your hosting environment before building, or enter the key in the import dialog. A browser API key is public in the built client: never use an unrestricted key or a service-account credential. Rebuild/redeploy after changing the environment variable.
 
-Without a key, Cutline attempts Google's direct download URL; Google may block cross-origin downloads or return a confirmation/sign-in page. If that happens, use **Open in Google Drive**, download the file, then **Import file**. Restricted/private links, folders, files whose owners disable downloads, and files in unsupported codecs are not supported. The link and API key are not saved in project data.
+Without a key, Cutline attempts Google's direct download URL for individual videos; Google may block cross-origin downloads or return a confirmation/sign-in page. If that happens, use **Open in Google Drive**, download the file, then **Import file**. Folder listing includes immediate video files only (no nested folders or shortcuts). Private links, download-disabled files, and unsupported video codecs cannot be imported. The link and API key are not saved in project data, and video bytes travel directly from Google to your browser without any third-party proxy.
 
 ## Develop
 

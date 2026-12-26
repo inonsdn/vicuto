@@ -728,7 +728,8 @@ export default function App({ project: saved, library, onSave, onLibraryChange }
               ({ item } = await probeFile(file));
               if (item.kind !== 'video' || !item.width || !item.height) throw new Error('The downloaded file does not contain a readable video track.');
               signal.throwIfAborted();
-              await keepFile(item, file);
+              try { await fileStore.save(item.id, file); }
+              catch { throw new Error('Could not save this video to browser storage. Free some space and retry.'); }
               signal.throwIfAborted();
               const imported = item;
               setMedia((ms) => [...ms, imported]);
