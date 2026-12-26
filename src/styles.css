@@ -267,3 +267,20 @@ input[type='range'] { accent-color: var(--accent); }
 .project-name-row input { min-width: 0; flex: 1; padding: 8px; border: 1px solid var(--line2); border-radius: 6px; background: var(--lane); color: var(--text); font: inherit; }
 .project-actions .btn { height: 30px; padding: 0 9px; }
 .project-storage-error { padding: 10px 18px; color: var(--accent-soft); background: var(--panel); }
+
+/* Google Drive folder selection and batch progress */
+.drive-import-form { display: flex; flex-direction: column; gap: 16px; }
+.drive-selection-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.drive-selection-heading strong { display: block; margin-bottom: 4px; }
+.drive-selection-tools { display: flex; gap: 6px; }
+.drive-file-list { max-height: min(39vh, 320px); overflow-y: auto; border: 1px solid var(--line3); border-radius: 8px; }
+.drive-file-choice, .drive-file-result { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line3); }
+.drive-file-choice:last-child, .drive-file-result:last-child, .drive-error-result:last-child { border-bottom: 0; }
+.drive-file-choice { cursor: pointer; }
+.drive-file-choice:hover { background: var(--panel2); }
+.drive-file-choice.disabled { cursor: not-allowed; opacity: .6; }
+.drive-file-choice input { flex: 0 0 auto; width: 16px; height: 16px; accent-color: var(--accent); }
+.drive-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drive-file-size { white-space: nowrap; font-size: 12px; }
+.drive-current, .drive-batch-summary, .drive-error-result { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.drive-error-result { padding: 10px 12px; border-bottom: 1px solid var(--line3); }

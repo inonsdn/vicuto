@@ -16,7 +16,7 @@ test.beforeEach(async ({ page }) => {
 
 async function open(page: Page, url = link) {
   await page.getByRole('button', { name: 'Import video from Google Drive' }).click();
-  await page.getByLabel('Google Drive video link').fill(url);
+  await page.getByLabel('Google Drive video or folder link').fill(url);
   await page.getByRole('button', { name: 'Import video', exact: true }).click();
 }
 
@@ -54,17 +54,14 @@ test('imports a Drive video, edits, restores its original file and exports it', 
   expect(Number(probe.format.duration)).toBeCloseTo(2, 1);
 });
 
-test('rejects Drive folder links and shows the manual path when downloads are forbidden', async ({ page }) => {
+test('shows the manual path when single-video downloads are forbidden', async ({ page }) => {
   let requests = 0;
   await page.route(download, async (route) => {
     requests++;
     await route.fulfill({ status: 403, headers, body: 'forbidden' });
   });
-  await open(page, 'https://drive.google.com/drive/folders/fakeFolder123');
-  await expect(page.getByRole('alert')).toContainText('folder link');
-  expect(requests).toBe(0);
-  await page.getByLabel('Google Drive video link').fill(link);
-  await page.getByRole('button', { name: 'Import video', exact: true }).click();
+  await open(page);
+  await expect.poll(() => requests).toBe(1);
   await expect(page.getByRole('alert')).toContainText('Drive refused access');
   await expect(page.getByRole('link', { name: 'Open in Google Drive' })).toHaveAttribute('href', 'https://drive.google.com/file/d/fakeDriveVideo123/view?resourcekey=0-key');
   await expect(page.getByTestId('bin-item')).toHaveCount(0);
@@ -84,7 +81,7 @@ test('cancels a pending import without adding any source', async ({ page }) => {
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByTestId('bin-item')).toHaveCount(0);
   await page.getByRole('button', { name: 'Import video from Google Drive' }).click();
-  await expect(page.getByLabel('Google Drive video link')).toBeEmpty();
+  await expect(page.getByLabel('Google Drive video or folder link')).toBeEmpty();
 });
 
 test('imports through the public Drive API with a browser key and never saves the key or link', async ({ page }) => {
@@ -109,7 +106,7 @@ test('imports through the public Drive API with a browser key and never saves th
     }
   });
   await page.getByRole('button', { name: 'Import video from Google Drive' }).click();
-  await page.getByLabel('Google Drive video link').fill(link);
+  await page.getByLabel('Google Drive video or folder link').fill(link);
   await page.getByLabel('Google Drive API key (optional)').fill('browser-test-key');
   await page.getByRole('button', { name: 'Import video', exact: true }).click();
   await expect(page.getByText('Added to the source bin ·', { exact: false })).toBeVisible({ timeout: 30_000 });
