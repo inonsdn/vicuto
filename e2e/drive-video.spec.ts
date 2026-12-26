@@ -139,6 +139,10 @@ test('offers a key-free native download and imports the selected original', asyn
   const [popup] = await Promise.all([page.waitForEvent('popup'), nativeDownload.click()]);
   await expect(popup.getByText('Google download confirmation')).toBeVisible();
   await popup.close();
+  await expect(page.getByRole('link', { name: 'Open in Google Drive' })).toHaveAttribute('href', link);
+  await page.getByLabel('Import downloaded video').setInputFiles({ name: 'not-a-video.txt', mimeType: 'text/plain', buffer: Buffer.from('Not a video') });
+  await expect(page.getByRole('alert')).toContainText('not a supported video');
+  await expect(page.getByTestId('bin-item')).toHaveCount(0);
   await page.getByLabel('Import downloaded video').setInputFiles({ name: 'downloaded-original.mp4', mimeType: 'video/mp4', buffer: video });
   await expect(page.getByText('Added to the source bin ·', { exact: false })).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: 'Add to timeline', exact: true }).click();

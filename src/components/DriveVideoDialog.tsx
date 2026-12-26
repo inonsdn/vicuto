@@ -192,7 +192,7 @@ export function DriveVideoDialog({ onClose, onImported, onAddToTimeline }: Props
                 <p className="note">Select videos in Drive and download them. If Drive creates a ZIP, extract it first. Then close this dialog and use Import file in the source bin to select multiple videos.</p>
               ) : (
                 <>
-                  <p className="note">Google may ask you to confirm the download. Once it finishes, select the downloaded video below to import it into Cutline.</p>
+                  <p className="note">Google may ask you to confirm the download. If it does not start, <a href={target && driveShareUrl(target)} target="_blank" rel="noopener noreferrer">Open in Google Drive</a>. Once the download finishes, select the file below.</p>
                   <label htmlFor="drive-downloaded-file">Import downloaded video</label>
                   <input id="drive-downloaded-file" type="file" accept="video/*,.mp4,.m4v,.mov,.webm,.mkv,.avi,.ogv,.mpeg,.mpg,.3gp"
                     onChange={(e) => {
@@ -212,7 +212,7 @@ export function DriveVideoDialog({ onClose, onImported, onAddToTimeline }: Props
               <p className="note">{folderLink ? 'Only needed to list and automatically import folder videos inside Cutline.' : 'Optional for automatic import; native downloads do not need a key.'} If using a key, enable the Google Drive API and authorize your website. The key is not saved.</p>
             </div>
           )}
-          {error && fallback && <p className="note"><a href={fallback} target="_blank" rel="noopener noreferrer">Open in Google Drive</a> to download the video{folderLink ? 's' : ''} manually, then use Import file.</p>}
+          {error && fallback && folderLink && <p className="note"><a href={fallback} target="_blank" rel="noopener noreferrer">Open in Google Drive</a> to download the videos manually, then use Import file.</p>}
           <div className="actions">
             <button className="btn lg" type="button" onClick={close}>Cancel</button>
             <button className={apiKey ? 'btn primary lg' : 'btn lg'} type="submit" disabled={folderLink && !apiKey}>{folderLink ? 'Choose videos' : apiKey ? 'Import video' : 'Try direct import'}</button>
