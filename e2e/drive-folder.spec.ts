@@ -35,7 +35,7 @@ test.beforeEach(async ({ page }) => {
 async function openFolder(page: Page, key = apiKey) {
   await page.getByRole('button', { name: 'Import video from Google Drive' }).click();
   await page.getByLabel('Google Drive video or folder link').fill(folderLink);
-  if (key) await page.getByLabel('Google Drive API key (required)').fill(key);
+  if (key) await page.getByLabel('Google Drive API key (for automatic folder listing)').fill(key);
   await page.getByRole('button', { name: 'Choose videos', exact: true }).click();
 }
 
@@ -167,16 +167,25 @@ test('continues folder import after one download is refused, retaining the succe
   expect(observed.media.slice().sort()).toEqual(['folderDeniedVideo123', 'folderGoodVideo123']);
 });
 
-test('requires a Drive API key before listing a folder', async ({ page }) => {
+test('offers a key-free folder download workflow, without requesting the Drive API', async ({ page }) => {
   let requests = 0;
   await page.route(apiRoutes, async (route) => {
     requests++;
     await route.fulfill({ status: 403, headers, body: 'forbidden' });
   });
-  await openFolder(page, '');
-  await expect(page.getByRole('dialog').getByRole('alert')).toContainText(/API key/i);
+  await page.getByRole('button', { name: 'Import video from Google Drive' }).click();
+  await page.getByLabel('Google Drive video or folder link').fill(folderLink);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('link', { name: 'Open folder in Google Drive' })).toHaveAttribute('href', folderLink);
+  await expect(dialog.getByRole('button', { name: 'Choose videos', exact: true })).toBeDisabled();
+  await expect(dialog.getByText(/extract it first/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByTestId('import-file').setInputFiles([
+    { name: 'first-downloaded.mp4', mimeType: 'video/mp4', buffer: video },
+    { name: 'second-downloaded.mp4', mimeType: 'video/mp4', buffer: video },
+  ]);
+  await expect(page.getByTestId('bin-item')).toHaveCount(2, { timeout: 30_000 });
   expect(requests).toBe(0);
-  await expect(page.getByTestId('bin-item')).toHaveCount(0);
 });
 
 test('cancels a folder batch while a download is pending', async ({ page }) => {

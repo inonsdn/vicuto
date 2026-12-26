@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MediaItem } from '../types';
 import {
-  driveFolderShareUrl, driveShareUrl, importDriveVideo, listDriveFolderVideos, parseDriveTarget, DriveImportError,
+  driveDownloadUrl, driveFolderShareUrl, driveShareUrl, importDriveVideo, listDriveFolderVideos, parseDriveTarget, DriveImportError,
   type DriveFolderVideo, type DriveProgress,
 } from '../lib/driveVideo';
 import { Dialog } from './Dialog';
@@ -19,8 +19,8 @@ const mb = (bytes: number) => bytes >= 1e9 ? (bytes / 1e9).toFixed(2) + ' GB' : 
 const countText = (count: number) => `${count} video${count === 1 ? '' : 's'}`;
 const messageOf = (err: unknown) => err instanceof DriveImportError ? err.message : `Could not import this video: ${err instanceof Error ? err.message : 'Unknown error'}`;
 
-function isFolderLink(url: string): boolean {
-  try { return parseDriveTarget(url).kind === 'folder'; } catch { return false; }
+function validTarget(url: string) {
+  try { return parseDriveTarget(url); } catch { return undefined; }
 }
 
 export function DriveVideoDialog({ onClose, onImported, onAddToTimeline }: Props) {
@@ -48,11 +48,13 @@ export function DriveVideoDialog({ onClose, onImported, onAddToTimeline }: Props
     return () => { active = false; };
   }, [phase]);
   const busy = phase === 'listing' || phase === 'download' || phase === 'probe';
-  const folderLink = isFolderLink(url);
+  const target = validTarget(url);
+  const folderLink = target?.kind === 'folder';
   const chosen = videos.filter((video) => video.canDownload && selected.has(video.id));
   const totalBytes = chosen.every((video) => video.size !== undefined)
     ? chosen.reduce((sum, video) => sum + (video.size ?? 0), 0) : undefined;
   const apiKey = configuredKey || key.trim();
+  const nativeUrl = target && (target.kind === 'folder' ? driveFolderShareUrl(target) : driveDownloadUrl(target));
 
   function close() {
     abort.current?.abort();
@@ -68,6 +70,32 @@ export function DriveVideoDialog({ onClose, onImported, onAddToTimeline }: Props
     const result = await onImported(file, controller.signal);
     controller.signal.throwIfAborted();
     return result;
+  }
+
+  async function importDownloaded(file: File) {
+    if (abort.current) return;
+    const controller = new AbortController();
+    abort.current = controller;
+    setError('');
+    setFallback(target?.kind === 'file' ? driveShareUrl(target) : '');
+    setBatchMode(false);
+    setItems([]);
+    setFailures([]);
+    setCurrent(null);
+    setProgress({ loaded: file.size, total: file.size });
+    setPhase('probe');
+    try {
+      const result = await onImported(file, controller.signal);
+      controller.signal.throwIfAborted();
+      setItems([result]);
+      setPhase('done');
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setError(messageOf(err));
+      setPhase('form');
+    } finally {
+      if (abort.current === controller) abort.current = null;
+    }
   }
 
   async function start() {
@@ -154,19 +182,40 @@ export function DriveVideoDialog({ onClose, onImported, onAddToTimeline }: Props
               aria-describedby={error ? 'drive-error' : 'drive-help'} />
             {error && <span className="err" id="drive-error" role="alert">{error}</span>}
           </div>
-          <p className="note" id="drive-help">Paste a video or folder link shared with Anyone with the link. Original videos are copied into your browser for editing and export.</p>
-          {!configuredKey && (
+          <p className="note" id="drive-help">Paste a video or folder link shared with Anyone with the link. You can download the original files from Drive without an API key.</p>
+          {nativeUrl && (
             <div className="field">
-              <label htmlFor="drive-key">Google Drive API key ({folderLink ? 'required' : 'optional'})</label>
-              <input id="drive-key" className="text" type="password" autoComplete="off" value={key}
-                onChange={(e) => { setKey(e.target.value); setError(''); }} placeholder="Browser API key" />
-              <p className="note">{folderLink ? 'A browser API key is required to list shared folders.' : 'Drive may block direct downloads without a browser API key.'} Use a key with the Google Drive API enabled and your website authorized. The key is not saved.</p>
+              <a className="btn primary lg" href={nativeUrl} target="_blank" rel="noopener noreferrer">
+                {folderLink ? 'Open folder in Google Drive' : 'Download video from Google Drive'}
+              </a>
+              {folderLink ? (
+                <p className="note">Select videos in Drive and download them. If Drive creates a ZIP, extract it first. Then close this dialog and use Import file in the source bin to select multiple videos.</p>
+              ) : (
+                <>
+                  <p className="note">Google may ask you to confirm the download. If it does not start, <a href={target && driveShareUrl(target)} target="_blank" rel="noopener noreferrer">Open in Google Drive</a>. Once the download finishes, select the file below.</p>
+                  <label htmlFor="drive-downloaded-file">Import downloaded video</label>
+                  <input id="drive-downloaded-file" type="file" accept="video/*,.mp4,.m4v,.mov,.webm,.mkv,.avi,.ogv,.mpeg,.mpg,.3gp"
+                    onChange={(e) => {
+                      const file = e.currentTarget.files?.[0];
+                      e.currentTarget.value = '';
+                      if (file) void importDownloaded(file);
+                    }} />
+                </>
+              )}
             </div>
           )}
-          {error && fallback && <p className="note"><a href={fallback} target="_blank" rel="noopener noreferrer">Open in Google Drive</a> to download the video{folderLink ? 's' : ''} manually, then use Import file.</p>}
+          {!configuredKey && (
+            <div className="field">
+              <label htmlFor="drive-key">Google Drive API key ({folderLink ? 'for automatic folder listing' : 'optional'})</label>
+              <input id="drive-key" className="text" type="password" autoComplete="off" value={key}
+                onChange={(e) => { setKey(e.target.value); setError(''); }} placeholder="Browser API key" />
+              <p className="note">{folderLink ? 'Only needed to list and automatically import folder videos inside Cutline.' : 'Optional for automatic import; native downloads do not need a key.'} If using a key, enable the Google Drive API and authorize your website. The key is not saved.</p>
+            </div>
+          )}
+          {error && fallback && folderLink && <p className="note"><a href={fallback} target="_blank" rel="noopener noreferrer">Open in Google Drive</a> to download the videos manually, then use Import file.</p>}
           <div className="actions">
             <button className="btn lg" type="button" onClick={close}>Cancel</button>
-            <button className="btn primary lg" type="submit">{folderLink ? 'Choose videos' : 'Import video'}</button>
+            <button className={apiKey ? 'btn primary lg' : 'btn lg'} type="submit" disabled={folderLink && !apiKey}>{folderLink ? 'Choose videos' : apiKey ? 'Import video' : 'Try direct import'}</button>
           </div>
         </form>
       )}

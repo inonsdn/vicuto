@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }) => {
 async function open(page: Page, url = link) {
   await page.getByRole('button', { name: 'Import video from Google Drive' }).click();
   await page.getByLabel('Google Drive video or folder link').fill(url);
-  await page.getByRole('button', { name: 'Import video', exact: true }).click();
+  await page.getByRole('button', { name: 'Try direct import', exact: true }).click();
 }
 
 test('imports a Drive video, edits, restores its original file and exports it', async ({ page }) => {
@@ -117,4 +117,38 @@ test('imports through the public Drive API with a browser key and never saves th
   const saved = await page.evaluate(() => Object.values(localStorage).join(' '));
   expect(saved).not.toContain('browser-test-key');
   expect(saved).not.toContain('fakeDriveVideo123');
+});
+
+test('offers a key-free native download and imports the selected original', async ({ page }) => {
+  const requests: string[] = [];
+  await page.context().route(download, async (route) => {
+    requests.push(route.request().url());
+    expect(route.request().isNavigationRequest()).toBe(true);
+    await route.fulfill({ status: 200, contentType: 'text/html', body: '<p>Google download confirmation</p>' });
+  });
+  await page.getByRole('button', { name: 'Import video from Google Drive' }).click();
+  const input = page.getByLabel('Google Drive video or folder link');
+  await input.fill('https://example.com/file/d/fakeDriveVideo123/view');
+  await expect(page.getByRole('link', { name: 'Download video from Google Drive' })).toHaveCount(0);
+  await input.fill(link);
+  const nativeDownload = page.getByRole('link', { name: 'Download video from Google Drive' });
+  await expect(nativeDownload).toHaveAttribute('href', 'https://drive.usercontent.google.com/download?id=fakeDriveVideo123&export=download&confirm=t&resourcekey=0-key');
+  await expect(nativeDownload).toHaveAttribute('target', '_blank');
+  await expect(nativeDownload).toHaveAttribute('rel', 'noopener noreferrer');
+  expect(requests).toEqual([]);
+  const [popup] = await Promise.all([page.waitForEvent('popup'), nativeDownload.click()]);
+  await expect(popup.getByText('Google download confirmation')).toBeVisible();
+  await popup.close();
+  await expect(page.getByRole('link', { name: 'Open in Google Drive' })).toHaveAttribute('href', link);
+  await page.getByLabel('Import downloaded video').setInputFiles({ name: 'not-a-video.txt', mimeType: 'text/plain', buffer: Buffer.from('Not a video') });
+  await expect(page.getByRole('alert')).toContainText('not a supported video');
+  await expect(page.getByTestId('bin-item')).toHaveCount(0);
+  await page.getByLabel('Import downloaded video').setInputFiles({ name: 'downloaded-original.mp4', mimeType: 'video/mp4', buffer: video });
+  await expect(page.getByText('Added to the source bin ·', { exact: false })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Add to timeline', exact: true }).click();
+  await expect(page.getByTestId('bin-item')).toContainText('downloaded-original.mp4');
+  await expect(page.getByTestId('lane-V1').getByTestId('clip')).toHaveCount(1);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Add downloaded-original.mp4 to timeline' })).toBeVisible({ timeout: 30_000 });
+  expect(requests).toEqual(['https://drive.usercontent.google.com/download?id=fakeDriveVideo123&export=download&confirm=t&resourcekey=0-key']);
 });
