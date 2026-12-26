@@ -138,7 +138,7 @@ export function DriveVideoDialog({ onClose, onImported, onAddToTimeline }: Props
       {phase === 'form' && (
         <form className="drive-import-form" onSubmit={(e) => { e.preventDefault(); void start(); }}>
           <div className="field">
-            <label htmlFor="drive-url">Google Drive video link</label>
+            <label htmlFor="drive-url">Google Drive video or folder link</label>
             <input id="drive-url" className={'text' + (error ? ' bad' : '')} type="text" inputMode="url"
               placeholder="Paste a video or folder sharing link" value={url}
               onChange={(e) => { setUrl(e.target.value); setError(''); setFallback(''); }}
@@ -148,7 +148,7 @@ export function DriveVideoDialog({ onClose, onImported, onAddToTimeline }: Props
           <p className="note" id="drive-help">Paste a video or folder link shared with Anyone with the link. Original videos are copied into your browser for editing and export.</p>
           {!configuredKey && (
             <div className="field">
-              <label htmlFor="drive-key">Google Drive API key (optional)</label>
+              <label htmlFor="drive-key">Google Drive API key ({folderLink ? 'required' : 'optional'})</label>
               <input id="drive-key" className="text" type="password" autoComplete="off" value={key}
                 onChange={(e) => { setKey(e.target.value); setError(''); }} placeholder="Browser API key" />
               <p className="note">{folderLink ? 'A browser API key is required to list shared folders.' : 'Drive may block direct downloads without a browser API key.'} Use a key with the Google Drive API enabled and your website authorized. The key is not saved.</p>

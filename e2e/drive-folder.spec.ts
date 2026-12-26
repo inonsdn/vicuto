@@ -34,8 +34,8 @@ test.beforeEach(async ({ page }) => {
 
 async function openFolder(page: Page, key = apiKey) {
   await page.getByRole('button', { name: 'Import video from Google Drive' }).click();
-  await page.getByLabel('Google Drive video link').fill(folderLink);
-  if (key) await page.getByLabel('Google Drive API key (optional)').fill(key);
+  await page.getByLabel('Google Drive video or folder link').fill(folderLink);
+  if (key) await page.getByLabel('Google Drive API key (required)').fill(key);
   await page.getByRole('button', { name: 'Choose videos', exact: true }).click();
 }
 
