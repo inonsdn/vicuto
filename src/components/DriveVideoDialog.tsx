@@ -15,7 +15,7 @@ interface Props {
 type Phase = 'form' | 'listing' | 'select' | 'download' | 'probe' | 'done';
 type Failure = { video: DriveFolderVideo; message: string };
 const configuredKey = (import.meta.env.VITE_GOOGLE_DRIVE_API_KEY as string | undefined)?.trim();
-const mb = (bytes: number) => bytes >= 1073741824 ? (bytes / 1073741824).toFixed(2) + ' GB' : (bytes / 1048576).toFixed(1) + ' MB';
+const mb = (bytes: number) => bytes >= 1e9 ? (bytes / 1e9).toFixed(2) + ' GB' : (bytes / 1e6).toFixed(1) + ' MB';
 const countText = (count: number) => `${count} video${count === 1 ? '' : 's'}`;
 const messageOf = (err: unknown) => err instanceof DriveImportError ? err.message : `Could not import this video: ${err instanceof Error ? err.message : 'Unknown error'}`;
 
@@ -35,9 +35,18 @@ export function DriveVideoDialog({ onClose, onImported, onAddToTimeline }: Props
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [failures, setFailures] = useState<Failure[]>([]);
   const [batchMode, setBatchMode] = useState(false);
+  const [storageAvailable, setStorageAvailable] = useState<number>();
   const [current, setCurrent] = useState<{ name: string; index: number; total: number } | null>(null);
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
+  useEffect(() => {
+    if (phase !== 'select') return;
+    let active = true;
+    navigator.storage?.estimate?.().then(({quota, usage}) => {
+      if (active && quota !== undefined && usage !== undefined) setStorageAvailable(Math.max(0, quota - usage));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [phase]);
   const busy = phase === 'listing' || phase === 'download' || phase === 'probe';
   const folderLink = isFolderLink(url);
   const chosen = videos.filter((video) => video.canDownload && selected.has(video.id));
@@ -87,7 +96,7 @@ export function DriveVideoDialog({ onClose, onImported, onAddToTimeline }: Props
         const list = await listDriveFolderVideos(url, { apiKey, signal: controller.signal });
         controller.signal.throwIfAborted();
         setVideos(list);
-        setSelected(new Set(list.filter((video) => video.canDownload).map((video) => video.id)));
+        setSelected(new Set());
         setPhase('select');
       } else {
         const result = await download(url, controller);
@@ -189,7 +198,9 @@ export function DriveVideoDialog({ onClose, onImported, onAddToTimeline }: Props
               ))}
             </div>
           ) : <p className="note">No downloadable video files were found at this folder level.</p>}
-          <p className="note" aria-live="polite">{countText(chosen.length)} selected{chosen.length && totalBytes !== undefined ? ' · ' + mb(totalBytes) : ''}. Videos download one at a time; make sure your browser has enough storage.</p>
+          <p className="note" aria-live="polite">{countText(chosen.length)} selected{chosen.length && totalBytes !== undefined ? ' · ' + mb(totalBytes) : ''}. Videos download one at a time.</p>
+          {storageAvailable !== undefined && <p className="note">Estimated browser storage available: {mb(storageAvailable)}.</p>}
+          {totalBytes !== undefined && storageAvailable !== undefined && totalBytes > storageAvailable && <p className="err" role="alert">The selected videos exceed estimated browser storage. Select fewer videos or free some space before importing.</p>}
           <div className="actions">
             <button className="btn lg" onClick={() => { setPhase('form'); setError(''); }}>Back</button>
             <button className="btn primary lg" disabled={!chosen.length} onClick={() => void runBatch(chosen)}>Import selected videos</button>

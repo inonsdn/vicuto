@@ -117,6 +117,11 @@ test('lists paginated folder videos, selects two, imports and restores both orig
   const second = dialog.getByRole('checkbox', { name: /second-clip\.mp4/ });
   const skip = dialog.getByRole('checkbox', { name: /unselected\.mp4/ });
   const disabled = dialog.getByRole('checkbox', { name: /owner-disabled\.mp4/ });
+  await expect(first).not.toBeChecked();
+  await expect(second).not.toBeChecked();
+  await expect(skip).not.toBeChecked();
+  await expect(dialog.getByRole('button', { name: /Import selected videos/i })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Select all', exact: true }).click();
   await expect(first).toBeChecked();
   await expect(second).toBeChecked();
   await expect(skip).toBeChecked();
@@ -151,6 +156,7 @@ test('continues folder import after one download is refused, retaining the succe
   ]], { denyMedia: 'folderDeniedVideo123' });
   await openFolder(page);
   const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Select all', exact: true }).click();
   await dialog.getByRole('button', { name: /Import selected videos/i }).click();
   await expect(dialog.getByText(/1 video added/i).first()).toBeVisible({ timeout: 30_000 });
   await expect(dialog.getByText(/permission-denied\.mp4/i).first()).toBeVisible();
@@ -182,6 +188,7 @@ test('cancels a folder batch while a download is pending', async ({ page }) => {
       gate,
     });
     await openFolder(page);
+    await page.getByRole('dialog').getByRole('button', { name: 'Select all', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: /Import selected videos/i }).click();
     await expect.poll(() => observed.media).toEqual(['folderSlowVideo123']);
     await page.getByRole('dialog').getByRole('button', { name: /Cancel import/i }).click();
@@ -200,6 +207,7 @@ test('retries only failed videos without duplicating a completed import', async 
   ]], { denyMedia: 'folderRetryable123', denyOnce: true });
   await openFolder(page);
   const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Select all', exact: true }).click();
   await dialog.getByRole('button', { name: /Import selected videos/i }).click();
   await expect(dialog.getByText(/1 video added/i).first()).toBeVisible({ timeout: 30_000 });
   await dialog.getByRole('button', { name: 'Retry failed', exact: true }).click();
@@ -218,6 +226,7 @@ test('preserves completed videos if the user cancels a subsequent download', asy
       clip('folderSlow456', 'z-slow.mp4'),
     ]], { delayMedia: 'folderSlow456', gate });
     await openFolder(page);
+    await page.getByRole('dialog').getByRole('button', { name: 'Select all', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: /Import selected videos/i }).click();
     await expect.poll(() => observed.media).toEqual(['folderComplete456', 'folderSlow456']);
     await page.getByRole('dialog').getByRole('button', { name: /Cancel import/i }).click();
