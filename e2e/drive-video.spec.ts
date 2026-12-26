@@ -78,11 +78,46 @@ test('cancels a pending import without adding any source', async ({ page }) => {
     await route.fulfill({ status: 200, contentType: 'video/mp4', headers, body: video }).catch(() => {});
   });
   await open(page);
-  await expect(page.getByRole('status')).toContainText('Downloading');
+  await expect(page.getByRole('dialog').getByRole('status')).toContainText('Downloading');
   await page.getByRole('button', { name: 'Cancel import' }).click();
   finish();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByTestId('bin-item')).toHaveCount(0);
   await page.getByRole('button', { name: 'Import video from Google Drive' }).click();
   await expect(page.getByLabel('Google Drive video link')).toBeEmpty();
+});
+
+test('imports through the public Drive API with a browser key and never saves the key or link', async ({ page }) => {
+  const requested: string[] = [];
+  await page.route(/^https:\/\/www\.googleapis\.com\/drive\/v3\/files\/fakeDriveVideo123\?/, async (route) => {
+    const cors = { ...headers, 'access-control-allow-headers': 'x-goog-drive-resource-keys', 'access-control-allow-methods': 'GET, OPTIONS' };
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get('key')).toBe('browser-test-key');
+    expect(route.request().headers()['x-goog-drive-resource-keys']).toBe('fakeDriveVideo123/0-key');
+    if (url.searchParams.get('alt') === 'media') {
+      requested.push('media');
+      await route.fulfill({ status: 200, contentType: 'video/mp4', headers: cors, body: video });
+    } else {
+      requested.push('metadata');
+      await route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({
+        name: 'Drive API original.mp4', mimeType: 'video/mp4', size: String(video.length), capabilities: { canDownload: true },
+      }) });
+    }
+  });
+  await page.getByRole('button', { name: 'Import video from Google Drive' }).click();
+  await page.getByLabel('Google Drive video link').fill(link);
+  await page.getByLabel('Google Drive API key (optional)').fill('browser-test-key');
+  await page.getByRole('button', { name: 'Import video', exact: true }).click();
+  await expect(page.getByText('Added to the source bin ·', { exact: false })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(page.getByTestId('bin-item')).toContainText('Drive API original.mp4');
+  expect(requested).toEqual(['metadata', 'media']);
+  await expect.poll(() => page.evaluate(() => Object.values(localStorage).join(' '))).toContain('Drive API original.mp4');
+  const saved = await page.evaluate(() => Object.values(localStorage).join(' '));
+  expect(saved).not.toContain('browser-test-key');
+  expect(saved).not.toContain('fakeDriveVideo123');
 });
